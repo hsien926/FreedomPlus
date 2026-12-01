@@ -72,9 +72,24 @@ class HCommentAudio : BaseHook() {
 
         /** 视为长按的最短停留时间，沿用系统阈值（默认 400ms），与项目其它长按逻辑一致 */
         private val LONG_PRESS_TIME = ViewConfiguration.getLongPressTimeout()
+
+        /** 语音气泡方法 hooks 是否已挂载（进程级幂等；xpler 在父类构造阶段回调 onInit，
+         *  实例字段此时尚未初始化，因此幂等标志必须放在 companion） */
+        private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /** 抽屉扫描器是否已注册（进程级幂等） */
+        private val scanner_installed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        /** 长按直下已触发过下载的 vid（进程级去重，防止反复打开面板时重复下载） */
+        private val auto_downloaded_vids: MutableSet<String> =
+            java.util.Collections.synchronizedSet(mutableSetOf<String>())
     }
 
     private val config get() = ConfigV1.get()
+
+    // 注意：xpler 的 HookEntity 在父类构造阶段就回调 onInit()，此时子类实例字段尚未完成
+    // 初始化（WeakHashMap 等引用都是 null）。因此 onInit 及其直接调用链中只允许访问
+    // companion 静态字段；以下集合仅在 hook / 扫描回调（构造完成后）使用，才可安全保留为实例字段。
 
     /** 语音气泡 → vid（WeakHashMap：View 被回收后映射自动消失） */
     private val audioVids = WeakHashMap<View, String>()
@@ -86,18 +101,22 @@ class HCommentAudio : BaseHook() {
     /** 换流模型实例 → 该实例上最新出现的 vid 候选 */
     private val modelVids = WeakHashMap<Any, String>()
 
-    /** 语音气泡方法 hooks 是否已挂载（重挂的幂等保护） */
-    private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
-
     /** 抽屉「保存语音」按钮是否已插入（按 Dialog 实例去重） */
     private val inserted_dialogs = WeakHashMap<android.app.Dialog, Boolean>()
 
     override fun setTargetClass(): Class<*> {
         // 语音下载归属「表情包/评论区媒体保存」开关；开关关闭时整体跳过
-        if (!config.isEmojiDownload) return NoneHook::class.java
+        val enabled = runCatching { config.isEmojiDownload }.getOrDefault(false)
+        val audioClazz = DexkitBuilder.commentCellAudioViewClazz
+        // 启动诊断日志：Android 17 等新环境下 HookEntity 会对 NoneHook 静默跳过 onInit，
+        // 没有这条日志很难区分「开关关闭」与「类定位失败」。
+        de.robv.android.xposed.XposedBridge.log(
+            "[HCommentAudio] setTargetClass enabled=$enabled, audioClazz=${audioClazz?.name}",
+        )
+        if (!enabled) return NoneHook::class.java
         // 目标类定位失败（未来版本类名迁移）仅跳过气泡 hook，
         // 抽屉入口与地址采集不依赖它，由 onInit 内部继续兜底
-        return DexkitBuilder.commentCellAudioViewClazz ?: NoneHook::class.java
+        return audioClazz ?: NoneHook::class.java
     }
 
     override fun onInit() {
@@ -347,6 +366,7 @@ class HCommentAudio : BaseHook() {
                 io.github.xpler.core.methodHook(target) {
                     onAfter {
                         hookBlockRunning(this) {
+                            de.robv.android.xposed.XposedBridge.log("[HCommentAudio] 抽屉 onStart 回调触发")
                             val fragment = thisObject as? androidx.fragment.app.Fragment ?: return@hookBlockRunning
                             val dialog = (thisObject as? androidx.fragment.app.DialogFragment)?.dialog
                                 ?: return@hookBlockRunning
@@ -385,9 +405,12 @@ class HCommentAudio : BaseHook() {
      * 再反射取其 Dialog 的 decorView，插入「保存语音」按钮。
      */
     private fun install_drawer_scanner() {
+        // 两个调用点（抽屉入口内部 + onInit 末尾）只注册一次
+        if (!scanner_installed.compareAndSet(false, true)) return
         // 直接使用 DouYinMain 传入的宿主 Application（模块同步初始化阶段
         // ActivityThread.currentApplication 尚为 null，必须用保存的引用）
         val app = DouYinMain.hostApplication ?: run {
+            scanner_installed.set(false)
             return
         }
 
@@ -432,6 +455,79 @@ class HCommentAudio : BaseHook() {
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {}
         })
+
+        // 模块初始化可能晚于详情页打开（宿主 hooks 延迟挂载），此时 onActivityResumed
+        // 不会回放，扫描器永远不启动。这里主动从当前窗口根反查已打开的详情页并立即拉起扫描，
+        // 保证「先开详情页、后完成初始化」的场景下长按入口同样可用。
+        // 主动检测最多重试 10 次（2s 间隔），覆盖「详情页打开晚于模块初始化」的场景
+        var detectAttempt = 0
+        val detectRunnable = object : Runnable {
+            override fun run() {
+                if (detailActive) return
+                detectAttempt++
+                val activity = find_resumed_detail_activity()
+                if (activity != null) {
+                    detailActive = true
+                    startScan(activity)
+                    XplerLog.i("[HCommentAudio] 检测到已打开的详情页, 主动启动抽屉扫描")
+                } else if (detectAttempt < 10) {
+                    handler.postDelayed(this, 2000L)
+                }
+            }
+        }
+        handler.postDelayed(detectRunnable, 1500L)
+    }
+
+    /** 反查处于前台的详情页 Activity（不依赖生命周期回调） */
+    private fun find_resumed_detail_activity(): Activity? {
+        // 路径 1：ActivityThread.mActivities（长期稳定的框架字段，直接按 resumed 状态筛选）
+        val byActivityThread = runCatching {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val thread = atClass.getMethod("currentActivityThread").invoke(null)
+            val activitiesField = atClass.getDeclaredField("mActivities").apply { isAccessible = true }
+            val records = activitiesField.get(thread) as? Map<*, *>
+            records?.values?.firstNotNullOfOrNull { record ->
+                record ?: return@firstNotNullOfOrNull null
+                val recordClass = record.javaClass
+                val activity = recordClass.getDeclaredField("activity")
+                    .apply { isAccessible = true }
+                    .get(record) as? Activity
+                    ?: return@firstNotNullOfOrNull null
+                if (activity.javaClass.name != DETAIL_ACTIVITY_NAME) return@firstNotNullOfOrNull null
+                val paused = runCatching {
+                    recordClass.getDeclaredField("paused")
+                        .apply { isAccessible = true }
+                        .getBoolean(record)
+                }.getOrDefault(false)
+                activity.takeIf { !paused && !it.isFinishing && !it.isDestroyed }
+            }
+        }.getOrNull()
+        if (byActivityThread != null) return byActivityThread
+
+        // 路径 2：窗口根的 Context 反查（部分 ROM 的 mActivities 结构不同）
+        val roots = runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+                .getMethod("getInstance").invoke(null)
+            wmg.javaClass.getDeclaredField("mViews").apply { isAccessible = true }
+                .get(wmg) as? List<*>
+        }.getOrNull() ?: return null
+
+        for (item in roots) {
+            val view = item as? View ?: continue
+            var context: android.content.Context? = view.context
+            while (context is android.content.ContextWrapper) {
+                if (context is Activity) {
+                    if (context.javaClass.name == DETAIL_ACTIVITY_NAME &&
+                        !context.isFinishing && !context.isDestroyed
+                    ) {
+                        return context
+                    }
+                    break
+                }
+                context = context.baseContext
+            }
+        }
+        return null
     }
 
     /** 单次扫描：检测长按抽屉是否打开，打开则插入「保存语音」按钮 */
@@ -452,12 +548,15 @@ class HCommentAudio : BaseHook() {
             }
         }
 
-        // 路径 2：WindowManagerGlobal.mViews（普通反射读字段）遍历进程内所有窗口根，
-        // 找长按抽屉的 DialogPanel 实例——不依赖任何 hook 回调，也不依赖宿主 Activity 基类
+        // 路径 2：WindowManagerGlobal.mViews 遍历进程内所有窗口根。
+        // 注意 DialogPanel 是 BottomSheetDialog（Dialog，含 QUIManager rootView），
+        // 它本身并不在 View 树里，所以不能再按 DialogPanel 类型查找；
+        // 改为定位抽屉里的原生 CommentLongPressItemView，反查其条目 Model
+        // （CommentLongPressItemModel → 上下文 → Comment → CommentAudioStruct）。
         if (try_window_views_path()) return
     }
 
-    /** 路径 2：遍历进程内窗口根，找到抽屉 DialogPanel 后插入按钮 */
+    /** 路径 2：遍历进程内窗口根，找到长按抽屉后插入按钮 */
     private fun try_window_views_path(): Boolean {
         val roots = runCatching {
             val wmg = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
@@ -468,20 +567,15 @@ class HCommentAudio : BaseHook() {
 
         for (rootView in roots) {
             val root = rootView as? View ?: continue
-            val panel = find_view_of_type(
-                root,
-                "com.ss.android.ugc.aweme.sharer.panelmodel.base.DialogPanel",
-            ) ?: continue
+            if (find_text_view_by_text(root, "保存语音") != null) return true
 
-            if (find_text_view_by_text(panel, "保存语音") != null) return true
-            val starTextView = find_text_view_by_text(panel, "收藏") ?: continue
-
-            // DialogPanel 持有面板 Model（字段 g = PanelModel），下钻取当前语音 vid
-            val panelModel = find_first_by_type_suffix(panel, "PanelModel") ?: continue
-            val audio = find_comment_audio(panelModel) ?: continue
+            // 按宿主原生条目类型定位面板（不依赖「收藏」等易变文案）
+            val anchorItem = find_first_long_press_item(root) ?: continue
+            // 条目 View 的字段树中包含当前长按评论（Comment → CommentAudioStruct）
+            val audio = find_comment_audio(anchorItem) ?: continue
             val vid = read_vid(audio) ?: continue
 
-            if (insert_save_row(panel, starTextView, vid)) {
+            if (handle_panel(root, anchorItem, vid)) {
                 XplerLog.i("[HCommentAudio] 抽屉「保存语音」已插入（window 路径） vid=$vid")
                 return true
             }
@@ -490,12 +584,23 @@ class HCommentAudio : BaseHook() {
 
     }
 
-    /** 在 View 树中按类全名查找第一个匹配的 View 实例 */
-    private fun find_view_of_type(root: View, className: String): View? {
-        if (root.javaClass.name == className) return root
+    /** 在 View 树中按类名后缀查找长按面板的原生条目（CommentLongPressItemView） */
+    private fun find_first_long_press_item(root: View): View? {
+        if (root.javaClass.name.endsWith("CommentLongPressItemView")) return root
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
-                find_view_of_type(root.getChildAt(index), className)?.let { return it }
+                find_first_long_press_item(root.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** 在 View 子树中查找第一个带文字的 TextView（用于复刻宿主任意条目的标题样式） */
+    private fun find_first_text_view(root: View): android.widget.TextView? {
+        if (root is android.widget.TextView && !root.text.isNullOrBlank()) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                find_first_text_view(root.getChildAt(index))?.let { return it }
             }
         }
         return null
@@ -518,15 +623,15 @@ class HCommentAudio : BaseHook() {
             inserted_dialogs[dialog] = true
             return true
         }
-        val starTextView = find_text_view_by_text(decor, "收藏") ?: return false
+        // 按宿主原生条目类型定位（不依赖「收藏」文案：已收藏时文案会变成「取消收藏」）
+        val anchorItem = find_first_long_press_item(decor) ?: return false
 
         // 当前长按评论的语音数据：从抽屉 Fragment 的字段树反射下钻
         val panelModel = find_first_by_type_suffix(frag, "PanelModel") ?: return false
-        val audio = find_comment_audio(panelModel) ?: return true
+        val audio = find_comment_audio(panelModel) ?: return false
         val vid = read_vid(audio) ?: return false
 
-        val inserted = insert_save_row(decor, starTextView, vid)
-        if (inserted) {
+        if (handle_panel(decor, anchorItem, vid)) {
             inserted_dialogs[dialog] = true
             XplerLog.i("[HCommentAudio] 抽屉「保存语音」已插入 vid=$vid")
             return true
@@ -534,35 +639,63 @@ class HCommentAudio : BaseHook() {
         return false
     }
 
-    /** 在「收藏」行下方插入「保存语音」按钮行（样式复制自收藏行），返回是否成功 */
-    private fun insert_save_row(decor: View, starTextView: android.widget.TextView, vid: String): Boolean {
-        if (starTextView.parent !is ViewGroup) return false
-        val starRow = starTextView.parent as ViewGroup
-        val starRowParent = starRow.parent as? ViewGroup ?: return false
+    /**
+     * 处理已就绪的长按面板：
+     *  1. 插入「保存语音」按钮（显式入口）；
+     *  2. 语音评论的长按手势直接触发下载（每个 vid 仅一次），
+     *     面板本身保持原生交互（收藏/举报等不受影响）。
+     */
+    private fun handle_panel(panelRoot: View, anchorItem: View, vid: String): Boolean {
+        // 长按直下优先触发（即使按钮因面板结构差异插入失败，长按手势仍然可用）
+        auto_download_once(panelRoot, vid)
+        return find_text_view_by_text(panelRoot, "保存语音") != null ||
+            insert_save_row(panelRoot, anchorItem, vid)
+    }
 
-        val context = starTextView.context
+    /** 长按直下：同一 vid 只在首次长按面板出现时自动下载，避免重复打扰 */
+    private fun auto_download_once(view: View, vid: String) {
+        if (auto_downloaded_vids.size > 256) auto_downloaded_vids.clear()
+        if (!auto_downloaded_vids.add(vid)) return
+        XplerLog.i("[HCommentAudio] 长按语音直接下载 vid=$vid")
+        start_download(view, vid)
+    }
+
+    /**
+     * 在长按面板的原生条目下方插入「保存语音」行。
+     * 样式参照宿主条目内的标题 TextView，插入容器与锚点条目同级。
+     */
+    private fun insert_save_row(panelRoot: View, anchorItem: View, vid: String): Boolean {
+        val container = anchorItem.parent as? ViewGroup ?: return false
+        val titleView = find_first_text_view(anchorItem) ?: return false
+
+        val context = titleView.context
         val saveTextView = android.widget.TextView(context).apply {
             text = "保存语音"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, starTextView.textSize)
-            setTextColor(starTextView.currentTextColor)
-            includeFontPadding = starTextView.includeFontPadding
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, titleView.textSize)
+            setTextColor(titleView.currentTextColor)
+            includeFontPadding = titleView.includeFontPadding
             setPadding(
-                starTextView.paddingLeft, starTextView.paddingTop,
-                starTextView.paddingRight, starTextView.paddingBottom,
+                titleView.paddingLeft, titleView.paddingTop,
+                titleView.paddingRight, titleView.paddingBottom,
             )
         }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(
-                starRow.paddingLeft, starRow.paddingTop,
-                starRow.paddingRight, starRow.paddingBottom,
+                anchorItem.paddingLeft, anchorItem.paddingTop,
+                anchorItem.paddingRight, anchorItem.paddingBottom,
             )
         }
-        row.addView(saveTextView, starTextView.layoutParams)
+        row.addView(saveTextView)
 
-        val insertIndex = starRowParent.indexOfChild(starRow) + 1
-        starRowParent.addView(row, insertIndex, starRow.layoutParams)
+        val anchorParams = anchorItem.layoutParams
+        val rowParams = ViewGroup.LayoutParams(
+            anchorParams?.width ?: ViewGroup.LayoutParams.MATCH_PARENT,
+            anchorParams?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        val insertIndex = container.indexOfChild(anchorItem) + 1
+        container.addView(row, insertIndex, rowParams)
 
         row.setOnClickListener {
             XplerLog.i("[HCommentAudio] 抽屉「保存语音」点击 vid=$vid")
@@ -607,24 +740,46 @@ class HCommentAudio : BaseHook() {
         return null
     }
 
-    /** 从任意对象出发广度优先下钻，找到评论语音数据（CommentAudioStruct） */
+    /**
+     * 从任意对象出发广度优先下钻，找到评论语音数据（CommentAudioStruct）。
+     *
+     * 注意：PanelModel 的条目实际存放在 `Map<Presenter, ChannelModel>` 与 `List` 中，
+     * 旧实现把集合整体当叶子跳过，导致永远找不到 CommentAudioStruct；
+     * 这里展开集合元素（限量），同时对字段值按目标类型直接短路。
+     */
     private fun find_comment_audio(root: Any): Any? {
+        if (root.javaClass.name == AUDIO_STRUCT_NAME) return root
+
         val queue = ArrayDeque<Any>()
         val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
         queue.addLast(root)
         var round = 0
-        while (queue.isNotEmpty() && round < 4) {
+        while (queue.isNotEmpty() && round < 5) {
             repeat(queue.size) {
                 val obj = queue.removeFirst()
                 if (!seen.add(obj)) return@repeat
-                for (field in obj.javaClass.declaredFields.take(64)) {
-                    if (java.lang.reflect.Modifier.isStatic(field.modifiers)) continue
-                    field.isAccessible = true
-                    val value = runCatching { field.get(obj) }.getOrNull() ?: return@repeat
+
+                // 集合/Map 展开其元素；普通对象展开声明字段
+                val values: List<Any?> = when (obj) {
+                    is Map<*, *> -> obj.values.take(32)
+                    is Collection<*> -> obj.take(32)
+                    else -> obj.javaClass.declaredFields
+                        .take(64)
+                        .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                        .mapNotNull { field ->
+                            runCatching {
+                                field.isAccessible = true
+                                field.get(obj)
+                            }.getOrNull()
+                        }
+                }
+
+                for (value in values) {
+                    if (value == null) continue
                     if (value.javaClass.name == AUDIO_STRUCT_NAME) return value
                     val isLeaf = value is String || value is Number || value is Boolean ||
-                        value is View || value is android.content.Context || value is Collection<*> || value is Map<*, *>
-                    if (!isLeaf && queue.size < 96) queue.addLast(value)
+                        value is View || value is android.content.Context
+                    if (!isLeaf && seen.size < 256) queue.addLast(value)
                 }
             }
             round++
@@ -655,14 +810,26 @@ class HCommentAudio : BaseHook() {
         return DouYinMain.hostApplication
     }
 
-    /** 触发保存：无缓存地址时引导先播放一次；去重与失败提示由 SaveAudioLogic 负责 */
+    /** 触发保存：无缓存地址时短暂等待换流结果，仍未命中则引导先播放一次 */
     private fun start_download(view: View, vid: String) {
         val url = AudioUrlCache.getUrl(vid)
         if (url == null) {
-            XplerLog.i("[HCommentAudio] 缓存未命中, 引导先播放 vid=$vid")
-            showToast(view.context, "请先播放一次该语音, 再保存")
+            // 面板出现通常早于语音换流完成，800ms 后再查一次，覆盖预加载稍晚的场景
+            handler.postDelayed({
+                val retryUrl = AudioUrlCache.getUrl(vid)
+                if (retryUrl == null) {
+                    XplerLog.i("[HCommentAudio] 缓存未命中, 引导先播放 vid=$vid")
+                    showToast(view.context, "请先播放一次该语音, 再保存")
+                } else {
+                    do_download(view, vid, retryUrl)
+                }
+            }, 800L)
             return
         }
+        do_download(view, vid, url)
+    }
+
+    private fun do_download(view: View, vid: String, url: String) {
         XplerLog.i("[HCommentAudio] 开始保存 vid=$vid")
         // 默认保存路径与视频/图片/音乐一致：`Download/Freedom/audio`，文件名 voice_<时间戳>
         SaveAudioLogic(this, view.context, url, "voice_${System.currentTimeMillis() / 1000}")

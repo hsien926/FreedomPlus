@@ -8,6 +8,7 @@ import com.freegang.ktutils.media.KMediaUtils
 import com.freegang.ktutils.net.KHttpUtils
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
+import io.github.xpler.core.XplerLog
 import java.io.File
 
 class SaveAudioLogic(
@@ -18,6 +19,9 @@ class SaveAudioLogic(
 ) {
     companion object {
         private val config get() = ConfigV1.get()
+
+        /** 单次下载失败后的最大重试次数（不含首次） */
+        private const val MAX_RETRY = 2
 
         // 进行中的下载任务（按源地址去重）：同一地址重复触发直接提示，结束（成功/失败）后移除，允许重试
         private val downloading: MutableSet<String> = java.util.Collections.synchronizedSet(mutableSetOf())
@@ -36,9 +40,10 @@ class SaveAudioLogic(
     }
 
     private fun start_download() {
-        hook.singleLaunchIO("SaveAudio") {
+        // 使用独立 IO 任务：不同语音可并行保存；同一地址的重复触发已由 downloading 拦截
+        hook.launchIO {
             try {
-                // 默认保存路径: `/外置存储器/Download/Freedom/audio`
+                // 默认保存路径: `/外置存储器/Download/Freedom/audio`，与视频/图片/音乐保持同一套目录逻辑
                 val parentPath = ConfigV1.getFreedomDir(context).child("audio").need()
 
                 // 扩展名跟随直链（评论语音实际是 AAC/m4a/mp4 容器，写死 mp3 会导致部分播放器识别异常）
@@ -46,17 +51,40 @@ class SaveAudioLogic(
 
                 // 构建保存文件名
                 hook.showToast(context, "保存语音, 请稍后..")
-                val resultFile = KHttpUtils.download(
-                    sourceUrl = url,
-                    file = File(parentPath, "${filename}.${ext}"),
-                )
+                val targetFile = File(parentPath, "${filename}.${ext}")
+
+                var resultFile: File? = null
+                var lastError: Throwable? = null
+                // 失败重试：网络抖动/短链偶发失败时按退避间隔重试；KHttpUtils 内部会清理不完整文件
+                for (attempt in 0..MAX_RETRY) {
+                    runCatching {
+                        KHttpUtils.download(sourceUrl = url, file = targetFile)
+                    }.onSuccess {
+                        resultFile = it
+                    }.onFailure {
+                        lastError = it
+                        XplerLog.e(it)
+                    }
+                    if (resultFile != null) break
+                    if (attempt < MAX_RETRY) {
+                        // 1s / 2s 退避，给网络恢复留出时间
+                        Thread.sleep(1000L * (attempt + 1))
+                    }
+                }
+
                 if (resultFile != null) {
                     hook.showToast(context, "保存成功!")
-                    KMediaUtils.notifyMediaUpdate(context, resultFile.absolutePath)
+                    KMediaUtils.notifyMediaUpdate(context, resultFile!!.absolutePath)
                     if (config.vibrate) hook.vibrate(context, 5L)
                 } else {
-                    hook.showToast(context, "保存失败!")
+                    // 双保险：失败后清理可能残留的不完整文件，避免占用本地空间
+                    runCatching { if (targetFile.exists()) targetFile.delete() }
+                    XplerLog.e("[SaveAudioLogic] 语音保存失败, attempts=${MAX_RETRY + 1}, last=${lastError?.message}")
+                    hook.showToast(context, "保存失败, 请检查网络后重试")
                 }
+            } catch (e: Exception) {
+                XplerLog.e(e)
+                hook.showToast(context, "保存语音失败: ${e.message ?: "未知错误"}")
             } finally {
                 // 无论成功失败都解除占用，失败后可再次点击重试
                 downloading.remove(url)

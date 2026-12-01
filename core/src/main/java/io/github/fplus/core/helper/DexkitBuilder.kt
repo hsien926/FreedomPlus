@@ -218,6 +218,15 @@ object DexkitBuilder {
                 }
             }
             commentCellAudioViewClazz = commentCellAudioView.instance("commentCellAudioView")
+            // DexKit 在当前 Android 17 环境存在搜索失效的情况（可能返回空集），
+            // 而该类名在 41.x 未混淆，直接按类名兜底，避免语音下载整体降级为 NoneHook。
+            if (commentCellAudioViewClazz == null) {
+                commentCellAudioViewClazz = findHostClass(
+                    "com.ss.android.ugc.aweme.comment.audiocomment.ui.CommentCellAudioView",
+                )
+                classCacheJson.put("commentCellAudioView", "${commentCellAudioViewClazz?.name}")
+                KLogCat.tagI(TAG, "commentCellAudioView 直查兜底: ${commentCellAudioViewClazz?.name}")
+            }
 
             // TTVideoEngine 的换流结果模型：SDK 类未混淆，类名直查即可。
             // 语音播放地址只在换流完成后出现在该模型的字符串方法返回值里，
@@ -228,6 +237,12 @@ object DexkitBuilder {
                 }
             }
             videoModelClazz = videoModel.instance("videoModel")
+            // 同 commentCellAudioView：SDK 类未混淆，DexKit 空结果时直查兜底
+            if (videoModelClazz == null) {
+                videoModelClazz = findHostClass("com.ss.ttvideoengine.model.VideoModel")
+                classCacheJson.put("videoModel", "${videoModelClazz?.name}")
+                KLogCat.tagI(TAG, "videoModel 直查兜底: ${videoModelClazz?.name}")
+            }
 
             // 40.6.0 适配：CommentColorMode 不是被移除，而是**被混淆成 X/0dQI**（枚举，
             // 常量 MODE_LIGHT / MODE_DARK / MODE_LIGHT_OR_DARK）。按原类名匹配必然失败，
@@ -746,11 +761,37 @@ object DexkitBuilder {
             return false
         }
 
+        // 关键类有效性校验：DexKit 搜索失败时会把 "null" 字符串写入缓存，
+        // 旧逻辑只看版本号会一直命中这份空缓存，导致语音下载永远不注册。
+        val cachedClasses = runCatching { cache.getJSONObject("class") }.getOrNull()
+        if (cachedClasses != null) {
+            val cachedAudioView = cachedClasses.getStringOrDefault("commentCellAudioView")
+            val cachedVideoModel = cachedClasses.getStringOrDefault("videoModel")
+            if (cachedAudioView == "null" || cachedVideoModel == "null" || cachedAudioView.isNullOrEmpty() || cachedVideoModel.isNullOrEmpty()) {
+                KLogCat.tagW(TAG, "缓存缺少语音下载关键类, 触发重新搜索: audioView=$cachedAudioView, videoModel=$cachedVideoModel")
+                return false
+            }
+        }
+
         readClassCache(cache)
 
         KLogCat.tagI(TAG, cache.toString(2))
 
         return true
+    }
+
+    /**
+     * 按类名直接从宿主 ClassLoader 查找。
+     *
+     * DexKit 在部分新系统版本（如 Android 17）会搜索失效并返回空集；
+     * 对未混淆、类名稳定的宿主类/SDK 类，直查比 DexKit 更可靠。
+     */
+    private fun findHostClass(className: String): Class<*>? {
+        return runCatching {
+            Class.forName(className, false, lparam.classLoader)
+        }.onFailure {
+            KLogCat.tagW(TAG, "直查类失败: $className, ${it.message}")
+        }.getOrNull()
     }
 
     /**

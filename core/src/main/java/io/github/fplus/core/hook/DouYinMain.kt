@@ -16,6 +16,7 @@ import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.TimerExitHelper
 import io.github.fplus.plugin.injectRes
 import io.github.fplus.plugin.proxy.v1.PluginBridge
+import io.github.xpler.core.XplerHelper
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.XplerModule
 import java.util.zip.ZipFile
@@ -35,7 +36,35 @@ class DouYinMain private constructor(private val app: Application) {
         // 宿主类 hooks 延迟挂载的幂等保护（searchAfter 双保险投递）
         private val search_after_installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
+        // 宿主 ClassLoader 就绪判定的候选类（任一可加载即视为就绪）。
+        // attachBaseContext 阶段抖音的 DyMiraClassLoader 尚未挂载业务 dex（DexPathList 为空），
+        // 此时初始化会因所有宿主类 ClassNotFound 而让模块整体失效。
+        private val HOST_READY_CLASSES = arrayOf(
+            "com.ss.android.ugc.aweme.app.host.AwemeHostApplication",
+            "com.ss.android.ugc.aweme.detail.ui.DetailActivity",
+            "com.ss.android.ugc.aweme.comment.model.CommentAudioStruct",
+        )
+
+        // 等待宿主 ClassLoader 就绪的重试计数（1.5s 一次，约 30s 封顶）
+        private const val MAX_INIT_RETRY = 20
+        private val initAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+
+        /** 宿主 ClassLoader 是否已挂载业务 dex */
+        private fun isHostClassLoaderReady(app: Application): Boolean {
+            return HOST_READY_CLASSES.any { name ->
+                runCatching { Class.forName(name, false, app.classLoader) }.isSuccess
+            }
+        }
+
         fun ensureInit(app: Application) {
+            if (initialized.get()) return
+            // 未就绪时延迟重试，避免用空 ClassLoader 完成初始化后永久锁死
+            if (!isHostClassLoaderReady(app) && initAttempts.incrementAndGet() <= MAX_INIT_RETRY) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    ensureInit(app)
+                }, 1500L)
+                return
+            }
             if (!initialized.compareAndSet(false, true)) return
             DouYinMain(app)
         }
@@ -43,6 +72,41 @@ class DouYinMain private constructor(private val app: Application) {
 
     init {
         hostApplication = app
+        // Android 17 + Vector legacy 环境下实测：handleLoadPackage 传入的 lp.classLoader
+        // 可能被包装成模块自身的 ClassLoader（其 DexPathList 只含模块 APK），
+        // 用它查找 DetailActivity / CommentCellAudioView 等宿主类会全部 ClassNotFound，
+        // 进而导致所有 Hook（包括评论区语音下载）静默失效。
+        // 宿主 Application 的 classLoader 始终指向抖音完整的 Dex 链，这里统一校正 xpler 全局参数；
+        // 后续 DexKit 的 getInstance、HookEntity.findClass 都复用该引用。
+        runCatching {
+            val param = XplerHelper.lparam
+            if (param.classLoader !== app.classLoader) {
+                XplerLog.i("[DouYinMain] 校正宿主 ClassLoader: ${param.classLoader} -> ${app.classLoader}")
+                param.classLoader = app.classLoader
+            }
+        }.onFailure {
+            XplerLog.e(it)
+        }
+        // 同上环境：xpler 在 handleLoadPackage 阶段把「模块 ClassLoader 的 parent」替换成了
+        // XplerClassloader(host=错误的 loader)。HookEntity 里以 `Xxx::class.java` 直接引用的
+        // 宿主类（如 MainTabStripScrollView、EmojiDetailDialog）是编译期常量，必须由定义
+        // Hook 的模块 ClassLoader 解析，仅修正 lparam.classLoader 无法覆盖这条路径。
+        // 这里把模块 ClassLoader 的 parent 直接指回宿主 Application 的 ClassLoader，
+        // 模块自身类仍由模块 Dex 负责加载（parent 找不到时会回落自身 findClass）。
+        runCatching {
+            val moduleLoader = DouYinMain::class.java.classLoader
+            if (moduleLoader !== app.classLoader) {
+                val parentField = ClassLoader::class.java.getDeclaredField("parent")
+                parentField.isAccessible = true
+                val currentParent = parentField.get(moduleLoader)
+                if (currentParent !== app.classLoader) {
+                    parentField.set(moduleLoader, app.classLoader)
+                    XplerLog.i("[DouYinMain] 校正模块 ClassLoader parent: ${currentParent?.javaClass?.name} -> ${app.classLoader.javaClass.name}")
+                }
+            }
+        }.onFailure {
+            XplerLog.e(it)
+        }
         runCatching {
             exportNative(app)
 
@@ -82,7 +146,9 @@ class DouYinMain private constructor(private val app: Application) {
                 // 32 -> 33：40.6.0 适配（防撤回 / 表情包 / tabLanding / detailPage / feedAvatar
                 //           / autoPlayController / longPressEvent）
                 // 33 -> 34：新增评论区语音下载（commentCellAudioView / videoModel）
-                version = 34,
+                // 34 -> 35：Android 17 下 DexKit 搜索结果为空，关键类改为直查兜底，
+                //           同时缓存读取增加有效性校验，需强制重建一次缓存
+                version = 35,
                 searchBefore = {
                     HPhoneWindow()
                     HActivity()
@@ -136,51 +202,60 @@ class DouYinMain private constructor(private val app: Application) {
      * 该窗口内挂到宿主类上的 hook 可能被字节码优化冲掉。
      */
     private fun installHostHooks() {
-        HCrashTolerance()
-        HMainActivity()
-        HSideBarNestedScrollView()
-        HCornerExtensionsPopupWindow()
-        HMainBottomTabView()
-        HMainBottomPhotoTab()
-        HCommentListPageFragment()
-        HCommentFeedFragment()
+        // 每个 Hook 独立兜底：抖音 41.x 的类持续迁移/删除（如 DetailActivity、VerticalViewPager
+        // 在部分机型/版本不可见），单个 Hook 在构造阶段抛异常时不能中断后续功能的挂载，
+        // 否则排在后面的入口（如评论区语音下载）会被整体跳过。
+        fun install(name: String, block: () -> Unit) {
+            runCatching(block).onFailure {
+                XplerLog.e("[DouYinMain] Hook 挂载失败: $name, ${it.javaClass.name}: ${it.message}")
+            }
+        }
+
+        install("HCrashTolerance") { HCrashTolerance() }
+        install("HMainActivity") { HMainActivity() }
+        install("HSideBarNestedScrollView") { HSideBarNestedScrollView() }
+        install("HCornerExtensionsPopupWindow") { HCornerExtensionsPopupWindow() }
+        install("HMainBottomTabView") { HMainBottomTabView() }
+        install("HMainBottomPhotoTab") { HMainBottomPhotoTab() }
+        install("HCommentListPageFragment") { HCommentListPageFragment() }
+        install("HCommentFeedFragment") { HCommentFeedFragment() }
         // 评论区语音下载（依赖 commentCellAudioView / videoModel 定位结果）
-        HCommentAudio()
-        HConversationFragment()
-        HSeekBarSpeedModeBottomMask()
-        HLongPressLayout()
-        HVideoViewHolder()
-        HFeedPlayerView()
-        HFeedAvatarPresenter()
+        install("HCommentAudio") { HCommentAudio() }
+        install("HConversationFragment") { HConversationFragment() }
+        install("HSeekBarSpeedModeBottomMask") { HSeekBarSpeedModeBottomMask() }
+        install("HLongPressLayout") { HLongPressLayout() }
+        install("HVideoViewHolder") { HVideoViewHolder() }
+        install("HFeedPlayerView") { HFeedPlayerView() }
+        install("HFeedAvatarPresenter") { HFeedAvatarPresenter() }
         // 底部渐变压暗层只由 HMainActivity 的布局监听在「直播页」上临时抹掉，
         // 不能全局 hook：普通视频页要靠它衬左下角文案，抹了会显得控件发虚。
         // 直播页把「讲解中」底栏上移一条 tab 高度，避免压在选项卡上
-        HLivePlayerView()
-        HHomeTopTabTouch()
-        HAbstractFeedAdapter()
-        HVerticalViewPager()
-        HDetailPageFragment()
-        HEmojiDetailDialogNew()
-        HEmojiPopupWindow()
-        HBottomCtrlBar()
-        HMessage()
-        HChatListRecyclerViewAdapter()
-        HChatListRecyclerViewAdapterNew()
-        HChatListRecalledHint()
+        install("HLivePlayerView") { HLivePlayerView() }
+        install("HHomeTopTabTouch") { HHomeTopTabTouch() }
+        install("HAbstractFeedAdapter") { HAbstractFeedAdapter() }
+        install("HVerticalViewPager") { HVerticalViewPager() }
+        install("HDetailPageFragment") { HDetailPageFragment() }
+        install("HEmojiDetailDialogNew") { HEmojiDetailDialogNew() }
+        install("HEmojiPopupWindow") { HEmojiPopupWindow() }
+        install("HBottomCtrlBar") { HBottomCtrlBar() }
+        install("HMessage") { HMessage() }
+        install("HChatListRecyclerViewAdapter") { HChatListRecyclerViewAdapter() }
+        install("HChatListRecyclerViewAdapterNew") { HChatListRecyclerViewAdapterNew() }
+        install("HChatListRecalledHint") { HChatListRecalledHint() }
         // Feed list sanitizing (whole-table path only, depends on DexKit abstractFeedAdapterClazz)
-        HFeedAdFilter()
+        install("HFeedAdFilter") { HFeedAdFilter() }
         // Feed source filtering (runs inside the response callback, before the adapter)
-        HFeedSourceFilter()
+        install("HFeedSourceFilter") { HFeedSourceFilter() }
         // 主 feed 数据流探针（诊断，默认关闭）
-        HFeedBindProbe()
+        install("HFeedBindProbe") { HFeedBindProbe() }
         // 运行时 View 树探针（诊断，默认关闭；用于定位 bottomCtrlBar 等静态无法收敛的控件）
-        HViewTreeDump()
+        install("HViewTreeDump") { HViewTreeDump() }
         // 底 bar（相关搜索 / 上升热点）背景透明：挂 FeedCommonBottomBarPresenter 宿主
-        HBottomBarBackground()
+        install("HBottomBarBackground") { HBottomBarBackground() }
         // 地点等锚点卡片底色透明：直接拦 RoundedLinearLayout 的背景设置，避免先露底再变透明
-        HAnchorBackground()
+        install("HAnchorBackground") { HAnchorBackground() }
         // 广告拦截：不依赖 DexKit 结果，放最后执行
-        HAdBlock()
+        install("HAdBlock") { HAdBlock() }
     }
 
     @SuppressLint("UnsafeDynamicallyLoadedCode")
