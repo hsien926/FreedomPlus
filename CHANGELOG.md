@@ -2,6 +2,9 @@
 
 ## 1.5.1 / 151
 
+- 新增评论区语音消息下载：语音气泡右缘新增下载图标点击保存，长按语音气泡也可直接保存；直链来自引擎为该语音 vid 换流后的缓存，未播放过的语音提示先播放一次；保存位置与背景音乐一致（`Download/Freedom/audio`），扩展名跟随直链（m4a/mp4 等），重复点击有进行中保护，成功/失败均 Toast 并刷新媒体库；地址缓存容量上限 64 条。语音数据定位兼容未混淆类名与 DexKit 特征（`setTag("CommentAudioView")` + `CommentAudioStruct` 字段）双路，定位失败时功能整体跳过。
+- 新增 41.3.0 适配：包内适配列表加入 41.3.0；DexKit 缓存版本升到 34（新增 commentCellAudioView / videoModel 两条定位）。
+- 修复 41.x（Vector 引擎）下模块可能不启动：宿主 Application 已创建时 `onCreate` hook 永不触发，新增「主线程异步消息」兑底入口（不受抖音启动期同步屏障阻塞），与原 Application hook、`attachBaseContext` 锚点三路触发，由 `DouYinMain.ensureInit` 幂等保护。
 - 新增全屏沉浸与底部导航控制：隐藏指定 tab、底部导航透明度（只压 tab 自身）、全局沉浸（清底栏背景/蒙层，进出二级页自动还原）、不透明地点标签、底 bar 跟随视频控件透明度、直播页底部信息块与压暗层处理。
 - 新增手势误触复确认：底部「首页」/ 顶部「推荐」再点一次才确认刷新，头像「关注」点击前确认；长按 ≥400ms 交还宿主，主界面不在前台时一律放行。
 - 底部首页判定改用宿主 `MainTab.getSelectedTab()`：`HomeBottomTabServiceImpl` 在 40.x 已不存在，旧 hook 失效后把「未知」当首页，导致在「消息」「我」上点首页也弹确认；现在只有读到 `HOME` 才确认，读不到就放行。

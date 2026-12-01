@@ -40,6 +40,10 @@ object DexkitBuilder {
     var mainBottomPhotoTabClazz: Class<*>? = null
     var commentListPageFragmentClazz: Class<*>? = null
     var commentColorModeViewModeClazz: Class<*>? = null
+    // 评论区语音气泡（41.x 未混淆；老版本若被混淆则由 DexKit 特征兜底）
+    var commentCellAudioViewClazz: Class<*>? = null
+    // TTVideoEngine 换流结果模型（SDK 类，未混淆；语音播放地址从这里抓取）
+    var videoModelClazz: Class<*>? = null
     var conversationFragmentClazz: Class<*>? = null
     var seekBarSpeedModeBottomContainerClazz: Class<*>? = null
     var abstractFeedAdapterClazz: Class<*>? = null
@@ -188,6 +192,42 @@ object DexkitBuilder {
                 }
             }
             commentListPageFragmentClazz = commentListPageFragment.instance("commentListPageFragment")
+
+            // 评论区语音气泡：41.x 未混淆，类名直查最稳；若未来版本混淆，退回
+            // 「super=FrameLayout + CommentAudioStruct 字段 + setTag("CommentAudioView") 字符串」特征。
+            // 两条路径都失败时保持 null，语音下载功能整体跳过，不影响其它功能。
+            val commentCellAudioView = run {
+                val byName = bridge.findClass {
+                    matcher {
+                        className = "com.ss.android.ugc.aweme.comment.audiocomment.ui.CommentCellAudioView"
+                    }
+                }
+                if (byName.singleOrNull() != null) byName
+                else bridge.findClass {
+                    matcher {
+                        superClass = "android.widget.FrameLayout"
+
+                        fields {
+                            add {
+                                type = "com.ss.android.ugc.aweme.comment.model.CommentAudioStruct"
+                            }
+                        }
+
+                        usingStrings = listOf("CommentAudioView")
+                    }
+                }
+            }
+            commentCellAudioViewClazz = commentCellAudioView.instance("commentCellAudioView")
+
+            // TTVideoEngine 的换流结果模型：SDK 类未混淆，类名直查即可。
+            // 语音播放地址只在换流完成后出现在该模型的字符串方法返回值里，
+            // 版本间方法名可能被混淆，因此运行时按「返回值内容」而非方法名匹配。
+            val videoModel = bridge.findClass {
+                matcher {
+                    className = "com.ss.ttvideoengine.model.VideoModel"
+                }
+            }
+            videoModelClazz = videoModel.instance("videoModel")
 
             // 40.6.0 适配：CommentColorMode 不是被移除，而是**被混淆成 X/0dQI**（枚举，
             // 常量 MODE_LIGHT / MODE_DARK / MODE_LIGHT_OR_DARK）。按原类名匹配必然失败，
@@ -726,6 +766,8 @@ object DexkitBuilder {
         mainBottomPhotoTabClazz = classCache.getStringOrDefault("mainBottomPhotoTab").loadOrFindClass()
         commentListPageFragmentClazz = classCache.getStringOrDefault("commentListPageFragment").loadOrFindClass()
         commentColorModeViewModeClazz = classCache.getStringOrDefault("commentColorModeViewMode").loadOrFindClass()
+        commentCellAudioViewClazz = classCache.getStringOrDefault("commentCellAudioView").loadOrFindClass()
+        videoModelClazz = classCache.getStringOrDefault("videoModel").loadOrFindClass()
         conversationFragmentClazz = classCache.getStringOrDefault("conversationFragment").loadOrFindClass()
         seekBarSpeedModeBottomContainerClazz = classCache.getStringOrDefault("seekBarSpeedModeBottomContainer").loadOrFindClass()
         abstractFeedAdapterClazz = classCache.getStringOrDefault("abstractFeedAdapter").loadOrFindClass()

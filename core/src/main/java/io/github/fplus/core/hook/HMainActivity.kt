@@ -34,6 +34,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.plugin.proxy.v1.PluginBridge
 import io.github.fplus.core.hook.logic.ClipboardLogic
 import io.github.fplus.core.hook.logic.DownloadLogic
 import io.github.fplus.core.ui.activity.FreedomSettingActivity
@@ -174,6 +175,8 @@ class HMainActivity : BaseHook() {
                 val startModuleSetting = source_intent.getBooleanExtra("startModuleSetting", false)
                 if (startModuleSetting) {
                     source_intent.removeExtra("startModuleSetting")
+                    // 插件代理可能被宿主启动后期重写，启动设置页前确保代理在位
+                    PluginBridge.ensureHooked()
                     val activity = this
                     val setting_intent = Intent(source_intent).apply {
                         setClass(activity, FreedomSettingActivity::class.java)

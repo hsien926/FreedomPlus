@@ -159,6 +159,10 @@ class PluginInstrumentation(
                 }
             }
 
+            // 分发宿主 Activity 启动事件（稳定时机锚点）：用原始 intent 的目标页分发，
+            // newIntent 可能已被改写为 stub
+            io.github.fplus.plugin.proxy.v1.PluginBridge.dispatchActivityLaunched(intent?.component?.className)
+
             val execStartActivity: Method = Instrumentation::class.java.getDeclaredMethod(
                 "execStartActivity",
                 Context::class.java,

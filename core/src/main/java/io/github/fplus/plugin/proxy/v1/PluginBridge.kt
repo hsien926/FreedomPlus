@@ -7,13 +7,75 @@ import android.content.ComponentName
 import io.github.fplus.plugin.proxySingle
 
 object PluginBridge {
+    // 记录 stub（关于页）类名，供 ensureHooked 在任意时机重挂代理
+    private var stub_activity: String? = null
+    private var hooked_application: Application? = null
+
+    // 挂载时的代理引用（重挂时更新），用于检测是否被宿主覆盖
+    private var mounted_instrumentation: Instrumentation? = null
+    private var mounted_package_manager: Any? = null
+
+    // Activity 启动监听：execStartActivity 是插件代理中被验证最稳定的一环，
+    // 供模块功能感知「某个宿主 Activity 已被启动」这一可靠时机
+    private val launch_listeners = mutableMapOf<String, () -> Unit>()
+
+    /** 注册 Activity 启动监听：目标 Activity 开始启动时在主线程回调一次后自动移除 */
+    fun onceActivityLaunched(activityClassName: String, callback: () -> Unit) {
+        launch_listeners[activityClassName] = callback
+    }
+
+    internal fun dispatchActivityLaunched(className: String?) {
+        if (className == null) return
+        val callback = launch_listeners.remove(className) ?: return
+        runCatching { callback() }.onFailure { it.printStackTrace() }
+    }
+
     fun init(application: Application, stubActivity: Class<*>) {
         init(application, stubActivity.name)
     }
 
     fun init(application: Application, stubActivity: String) {
+        stub_activity = stubActivity
+        hooked_application = application
         hookPackageManager(application, stubActivity)
         hookInstrumentation(application, stubActivity)
+    }
+
+    /**
+     * 检查并重挂插件代理。
+     *
+     * 背景：抖音 41.x 启动后期会重写 ActivityThread 的 mInstrumentation 等字段，
+     * 模块初始化时挂上的代理可能被覆盖（表现为：模块设置点进去变成了抖音关于页——
+     * execStartActivity 的 intent 改写生效了，但 newActivity 阶段的类替换代理已被覆盖）。
+     * 在使用设置入口前调用本方法，确保代理处于在位状态。
+     */
+    fun ensureHooked() {
+        val application = hooked_application ?: return
+        val stub = stub_activity ?: return
+        runCatching {
+            val activityThreadClazz = Class.forName("android.app.ActivityThread")
+            val activityThreadObj = activityThreadClazz.getDeclaredMethod("currentActivityThread").apply {
+                isAccessible = true
+            }.invoke(null) ?: return
+
+            // Instrumentation 代理检查与重挂：比对当前引用与挂载时保存的引用是否一致
+            val mInstrumentationField = activityThreadClazz.getDeclaredField("mInstrumentation").apply {
+                isAccessible = true
+            }
+            val current = mInstrumentationField.get(activityThreadObj)
+            if (current !== mounted_instrumentation) {
+                hookInstrumentation(application, stub)
+            }
+
+            // PackageManager 代理检查与重挂：比对当前引用与挂载时保存的代理引用是否一致
+            val sPackageManagerField = activityThreadClazz.getDeclaredField("sPackageManager").apply {
+                isAccessible = true
+            }
+            val sPackageManager = sPackageManagerField.get(null)
+            if (sPackageManager !== mounted_package_manager) {
+                hookPackageManager(application, stub)
+            }
+        }
     }
 
     /**
@@ -48,8 +110,13 @@ object PluginBridge {
                 .also { it.isAccessible = true }
             val mInstrumentationObj = mInstrumentationField.get(activityThreadObj) as Instrumentation
 
+            // 已是插件代理则跳过，避免叠层包裹丢失原实现引用
+            if (mInstrumentationObj is PluginInstrumentation) return
+
             // 4.reset set value
-            mInstrumentationField.set(activityThreadObj, PluginInstrumentation(mInstrumentationObj, subActivityClassName))
+            val proxy = PluginInstrumentation(mInstrumentationObj, subActivityClassName)
+            mounted_instrumentation = proxy
+            mInstrumentationField.set(activityThreadObj, proxy)
         } catch (e: IllegalAccessException) {
             e.printStackTrace()
         } catch (e: NoSuchFieldException) {
@@ -89,6 +156,7 @@ object PluginBridge {
             }
 
             // 替换
+            mounted_package_manager = proxy
             sPackageManagerField.set(sPackageManager, proxy)
         } catch (e: Exception) {
             e.printStackTrace()

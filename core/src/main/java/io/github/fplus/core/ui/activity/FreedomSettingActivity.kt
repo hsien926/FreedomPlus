@@ -435,7 +435,7 @@ class FreedomSettingActivity : XplerActivity() {
         var showSettingDialog by remember { mutableStateOf(false) }
 
         SwitchItem(
-            text = "保存表情包/评论视频、图片",
+            text = "保存表情包/评论视频、图片、语音",
             subtext = "点击调整相关设置",
             checked = model.isEmoji.observeAsState(false),
             onClick = {

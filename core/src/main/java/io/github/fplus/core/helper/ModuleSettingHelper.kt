@@ -14,6 +14,7 @@ import com.freegang.ktutils.app.KToastUtils
 import io.github.fplus.Constant
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.ui.activity.FreedomSettingActivity
+import io.github.fplus.plugin.proxy.v1.PluginBridge
 
 /**
  * 模块设置入口。
@@ -33,6 +34,9 @@ object ModuleSettingHelper {
             Handler(Looper.getMainLooper()).post { open(context) }
             return
         }
+        // 插件代理可能被宿主启动后期重写的 mInstrumentation 覆盖，
+        // 打开设置前先检查并重挂，避免设置页变成 stub（抖音关于页）
+        PluginBridge.ensureHooked()
         val intent = Intent()
         if (ConfigV1.get().isDisablePlugin) {
             if (!KAppUtils.isAppInstalled(context, Constant.modulePackage)) {
