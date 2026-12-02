@@ -3,8 +3,6 @@ package io.github.fplus.core.hook
 
 import android.app.Activity
 import android.app.Application
-import android.graphics.drawable.Drawable
-import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -42,15 +40,12 @@ import java.util.WeakHashMap
  *    在同一个模型实例上把两者关联成 vid → URL，写入 [AudioUrlCache]。
  *    播放与预取都会经过这条链路，因此「先播放一次再下载」即可命中。
  *
- * 2. **下载入口**：
- *      - **40.x 及更早**（原生评论列表）：勾住语音气泡 `CommentCellAudioView`，
- *        绑定时从参数反射取 vid 并在气泡右缘注入 [VoiceDownloadIconView]，
- *        `dispatchTouchEvent` 里做长按判定直接下载；
- *      - **41.3.0**：评论区已 Compose 化（KMP），语音气泡不再是原生 View，
- *        气泡内注入不可行。改为在长按评论弹出的原生抽屉
- *        （`CommentLongPressDialogFragment`，「收藏 / 语音转成文字」面板）里
- *        插入与「收藏」同级的「保存语音」条目，点击才下载；
- *        仅在纯语音评论（无图片/视频，即抽屉里没有「保存到相册」）时插入。
+ * 2. **下载入口**：勾住语音气泡 `CommentCellAudioView`，绑定时从参数反射取
+ *    vid、解析自带换流 JSON 的直链，并在气泡行右缘注入 [VoiceDownloadIconView]；
+ *    点击图标或长按气泡（`dispatchTouchEvent` 长按判定）直接下载。
+ *    41.3.0 起单元格还包含评论文本，图标经布局监听垂直对齐到气泡行，避免压到文本。
+ *    （早期版本曾通过长按抽屉注入「保存语音」条目，已移除——气泡双入口
+ *    （图标 / 长按）已稳定，抽屉注入存在布局偶然性且与原生交互重叠。）
  *
  * ## 版本适配策略
  * 类名按「未混淆直查 + DexKit 特征兜底」两路定位（见 DexkitBuilder）；绑定方法与
@@ -70,11 +65,8 @@ class HCommentAudio : BaseHook() {
         /** 语音气泡宿主类全名（40.x 原生列表；强制初始化与重挂使用） */
         private const val AUDIO_CLASS_NAME = "com.ss.android.ugc.aweme.comment.audiocomment.ui.CommentCellAudioView"
 
-        /** 评论区所在的作品详情页全名（抽屉按钮注入的轮询锚点） */
+        /** 评论区所在的作品详情页全名（重挂兜底的轮询锚点） */
         private const val DETAIL_ACTIVITY_NAME = "com.ss.android.ugc.aweme.detail.ui.DetailActivity"
-
-        /** 长按抽屉 Fragment 全名（41.3.0「收藏 / 语音转成文字」面板载体） */
-        private const val DRAWER_FRAGMENT_NAME = "com.ss.android.ugc.aweme.comment.ui.longpress.CommentLongPressDialogFragment"
 
         /** 视为长按的最短停留时间，沿用系统阈值（默认 400ms），与项目其它长按逻辑一致 */
         private val LONG_PRESS_TIME = ViewConfiguration.getLongPressTimeout()
@@ -86,20 +78,6 @@ class HCommentAudio : BaseHook() {
 
     private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        /** 抽屉扫描器是否已注册（进程级幂等） */
-        private val scanner_installed = java.util.concurrent.atomic.AtomicBoolean(false)
-
-        /** 注入条目的标题文案 */
-        private const val SAVE_ROW_TITLE = "保存语音"
-
-        /** 「保存到相册」条目标题（图标解析的定位文案；该条目仅在带图评论的抽屉里渲染） */
-        private const val SAVE_ALBUM_TITLE = "保存到相册"
-
-        /** 「保存到相册」图标资源名（进程级缓存；任一路径解析成功后，任意场景可 getIdentifier 重建） */
-        private var cached_icon_res_name: String? = null
-
-        /** 「保存到相册」图标 Drawable 兜底缓存（资源名重建失败时使用） */
-        private var cached_icon_drawable: Drawable? = null
     }
 
     private val config get() = ConfigV1.get()
@@ -118,9 +96,6 @@ class HCommentAudio : BaseHook() {
     /** 换流模型实例 → 该实例上最新出现的 vid 候选 */
     private val modelVids = WeakHashMap<Any, String>()
 
-    /** 抽屉「保存语音」按钮是否已插入（按 Dialog 实例去重） */
-    private val inserted_dialogs = WeakHashMap<android.app.Dialog, Boolean>()
-
     override fun setTargetClass(): Class<*> {
         // 语音下载归属「表情包/评论区媒体保存」开关；开关关闭时整体跳过
         val enabled = runCatching { config.isEmojiDownload }.getOrDefault(false)
@@ -132,7 +107,7 @@ class HCommentAudio : BaseHook() {
         )
         if (!enabled) return NoneHook::class.java
         // 目标类定位失败（未来版本类名迁移）仅跳过气泡 hook，
-        // 抽屉入口与地址采集不依赖它，由 onInit 内部继续兜底
+        // 地址采集不依赖它，由 onInit 内部继续兜底
         return audioClazz ?: NoneHook::class.java
     }
 
@@ -144,8 +119,6 @@ class HCommentAudio : BaseHook() {
             install_view_hooks()
         }
         install_detail_launch_retry()
-        install_longpress_drawer_entry()
-        install_drawer_scanner()
     }
 
 
@@ -307,8 +280,60 @@ class HCommentAudio : BaseHook() {
         XplerLog.i("[HCommentAudio] VideoModel hooks 挂载数=$hooked")
     }
 
+    /** 已挂全局布局扫描的窗口 decor（弱引用，随 Activity 销毁自动释放） */
+    private val swept_decors =
+        java.util.Collections.newSetFromMap(java.util.WeakHashMap<View, Boolean>())
+
+    /** 扫描节流：布局风暴（滚动/动画）下避免每帧全树遍历 */
+    private var last_sweep_at = 0L
+
+    /**
+     * 挂全局布局扫描锚点。
+     *
+     * 语音 Hook 在抖音启动后约 60–90s 才挂载（等待 DexKit 扫描），评论面板若
+     * 先于挂载打开，气泡已绑定却没赶上 hook 时序——bind 不会再触发，徽章缺失。
+     * 这里在首个「挂载后绑定」的气泡上锚定 decor，此后窗口内任何布局变化
+     * （滚动/动画/键盘）都会补扫「已绑定 vid 但没有图标」的气泡。
+     */
+    private fun ensure_bubble_sweep(view: View) {
+        arm_bubble_sweep(view.rootView)
+    }
+
+    /** 在窗口 decor 上锚定补扫监听（幂等：同一 decor 只挂一次） */
+    private fun arm_bubble_sweep(decor: View) {
+        if (!swept_decors.add(decor)) return
+        decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - last_sweep_at < 300) return@addOnLayoutChangeListener
+            last_sweep_at = now
+            sweep_bare_bubbles(decor)
+        }
+    }
+
+    /** 遍历窗口视图树，给「没有下载徽章」的语音气泡补齐绑定与图标 */
+    private fun sweep_bare_bubbles(root: View) {
+        runCatching {
+            if (root.javaClass.name == AUDIO_CLASS_NAME &&
+                root.findViewWithTag<VoiceDownloadIconView>(VoiceDownloadIconView.viewTag) == null
+            ) {
+                val audio = find_comment_audio(root)
+                val vid = audioVids[root] ?: audio?.let { read_vid(it) }
+                if (vid != null) {
+                    audioVids[root] = vid
+                    if (audio != null) cache_struct_url(vid, audio)
+                    attach_download_icon(root)
+                }
+            }
+            if (root is ViewGroup) {
+                for (index in 0 until root.childCount) {
+                    sweep_bare_bubbles(root.getChildAt(index))
+                }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- //
-    //  下载入口 ①：40.x 原生气泡的绑定 / 图标 / 长按
+    //  气泡绑定 / 下载徽章 / 长按直接下载
     // ---------------------------------------------------------------- //
 
     private fun install_view_hooks() {
@@ -348,6 +373,7 @@ class HCommentAudio : BaseHook() {
                             KLogCat.tagI(TAG, "语音已绑定 vid=$vid")
                             XplerLog.i("[HCommentAudio] 语音已绑定 vid=$vid")
                             attach_download_icon(view)
+                            ensure_bubble_sweep(view)
                         }.onFailure { XplerLog.e(it) }
                     }
                 }
@@ -358,6 +384,63 @@ class HCommentAudio : BaseHook() {
         }
         XplerLog.i("[HCommentAudio] 语音气泡 hooks 挂载数=$hooked")
         view_hooks_mounted.set(true)
+
+        // 挂载完成即扫描：评论面板可能先于挂载打开（气泡已绑定但没赶上 hook
+        // 时序，bind 不会再触发）。延迟 1s 等当前面板布局稳定后补挂图标，
+        // 同时锚定 decor，此后窗口内任何布局变化都会持续补扫。
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching {
+                val activity = find_resumed_detail_activity() ?: return@runCatching
+                val decor = activity.window?.decorView ?: return@runCatching
+                arm_bubble_sweep(decor)
+                sweep_bare_bubbles(decor)
+            }.onFailure { XplerLog.e(it) }
+        }, 1000)
+    }
+
+    /** 反查当前前台的作品详情页（ActivityThread 优先，WindowManagerGlobal 兜底） */
+    private fun find_resumed_detail_activity(): Activity? {
+        val byActivityThread = runCatching {
+            val atClass = Class.forName("android.app.ActivityThread")
+            val thread = atClass.getMethod("currentActivityThread").invoke(null)
+            val activitiesField = atClass.getDeclaredField("mActivities").apply { isAccessible = true }
+            val records = activitiesField.get(thread) as? Map<*, *>
+            records?.values?.firstNotNullOfOrNull { record ->
+                record ?: return@firstNotNullOfOrNull null
+                val recordClass = record.javaClass
+                val activity = recordClass.getDeclaredField("activity")
+                    .apply { isAccessible = true }
+                    .get(record) as? Activity
+                    ?: return@firstNotNullOfOrNull null
+                if (activity.javaClass.name != DETAIL_ACTIVITY_NAME) return@firstNotNullOfOrNull null
+                val paused = runCatching {
+                    recordClass.getDeclaredField("paused")
+                        .apply { isAccessible = true }
+                        .getBoolean(record)
+                }.getOrDefault(false)
+                activity.takeIf { !paused && !it.isFinishing && !it.isDestroyed }
+            }
+        }.getOrNull()
+        if (byActivityThread != null) return byActivityThread
+
+        return runCatching {
+            val wmg = Class.forName("android.view.WindowManagerGlobal")
+                .getMethod("getInstance").invoke(null)
+            val views = wmg.javaClass.getDeclaredField("mViews").apply { isAccessible = true }
+                .get(wmg) as? List<*>
+            views?.firstNotNullOfOrNull { root ->
+                val context = (root as? View)?.context ?: return@firstNotNullOfOrNull null
+                var act: Activity? = null
+                var ctx: android.content.Context = context
+                var hops = 0
+                while (ctx is android.content.ContextWrapper && hops < 8) {
+                    if (ctx is Activity) { act = ctx; break }
+                    ctx = ctx.baseContext
+                    hops++
+                }
+                act?.takeIf { it.javaClass.name == DETAIL_ACTIVITY_NAME && !it.isFinishing }
+            }
+        }.getOrNull()
     }
 
 
@@ -468,15 +551,57 @@ class HCommentAudio : BaseHook() {
 
         // 挂在外层 FrameLayout 而非气泡 LinearLayout：宿主在播放/宽度变化时会
         // 重建气泡内容（清空 LinearLayout 子 View），外层不受影响，图标得以常驻。
-        // 视觉上呈为气泡右缘的小徽章，点击热区独立，不干扰原生播放手势。
+        // 点击热区独立，不干扰原生播放手势。
         val icon = VoiceDownloadIconView(view.context)
         val margin = VoiceDownloadIconView.ICON_MARGIN_DP.dip2px()
-        view.addView(icon, android.widget.FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply {
-            gravity = android.view.Gravity.END or android.view.Gravity.CENTER_VERTICAL
-            marginEnd = margin
-        })
+
+        // 41.4.0 的音频容器宽度止于时长文本，图标用 Gravity.END 会压到时长；
+        // 目标位置是「气泡右缘之外的空白区」——超出容器边界的部分默认被宿主
+        // 裁剪，因此放开本容器与上层的 clipChildren，再用 translationX/Y 精确落位。
+        view.clipChildren = false
+        val screenWidth = view.resources.displayMetrics.widthPixels
+        var parent = view.parent
+        var hops = 0
+        while (parent is ViewGroup && hops < 6) {
+            parent.clipChildren = false
+            // 已到接近全宽的容器（图标目标位置必在其范围内）即可停止
+            if (parent.width >= screenWidth * 0.9f) break
+            parent = parent.parent
+            hops++
+        }
+
+        // 布局监听：把图标对齐到第一个子 LinearLayout（气泡行）右缘之后。
+        //  - 垂直：图标中心 = 气泡行中心（translationY = 气泡行中心 - 容器中心）
+        //  - 水平：图标左缘 = 气泡行右缘 + 间距（END 锚点的默认左缘做补偿）
+        // 气泡行缺失（结构变化）时不偏移，退回容器右缘居中的兜底位置。
+        val align: () -> Unit = {
+            runCatching {
+                val bubbleRow = (0 until view.childCount)
+                    .map { view.getChildAt(it) }
+                    .filterIsInstance<android.widget.LinearLayout>()
+                    .firstOrNull()
+                // 图标/容器尚未完成测量时跳过本轮，保持上次位置；不要重置回 0，
+                // 否则徽章会闪回气泡内部压住时长
+                if (bubbleRow != null && view.width > 0 && icon.width > 0) {
+                    icon.translationY = (bubbleRow.top + bubbleRow.height / 2f) - view.height / 2f
+                    val targetLeft = bubbleRow.width + margin
+                    val defaultLeft = view.width - margin - icon.width
+                    icon.translationX = (targetLeft - defaultLeft).toFloat()
+                } else if (bubbleRow == null) {
+                    icon.translationY = 0f
+                    icon.translationX = 0f
+                }
+            }
+        }
+        val containerListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
+        val iconListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            // 图标自身完成测量后再补一次对齐（容器布局可能早于图标测量）
+            view.post { align() }
+        }
+        view.addOnLayoutChangeListener(containerListener)
+        icon.addOnLayoutChangeListener(iconListener)
+        view.post { align() }
+
         icon.setOnClickListener {
             val vid = audioVids[view] ?: return@setOnClickListener
             XplerLog.i("[HCommentAudio] 图标点击下载 vid=$vid")
@@ -486,720 +611,6 @@ class HCommentAudio : BaseHook() {
         XplerLog.i("[HCommentAudio] 下载图标已注入")
     }
 
-    // ---------------------------------------------------------------- //
-    //  下载入口 ②：41.3.0 长按抽屉的「保存语音」按钮
-    // ---------------------------------------------------------------- //
-
-    /**
-     * 长按抽屉入口。
-     *
-     * 41.3.0 评论区已 Compose 化（KMP），语音气泡不再是原生 View，气泡内注入不可行；
-     * 而长按评论弹出的「收藏 / 语音转成文字」抽屉是原生 View
-     * （CommentLongPressDialogFragment + DialogPanel 渲染）。
-     *
-     * 双路接入：
-     *  a. 在该抽屉 Fragment 的 onStart 上挂 Xposed hook（引擎 hook 正常的环境下
-     *     即时生效）；挂载前先强制初始化目标类，提升部分引擎的命中率；
-     *  b. [install_drawer_scanner] 轮询兜底：通过宿主 FragmentManager 公开 API
-     *     （普通反射，不依赖引擎 hook）感知抽屉打开并插入按钮。
-     */
-    private fun install_longpress_drawer_entry() {
-        // 挂载前强制初始化目标类：把类状态从「仅加载」提升为「已初始化」
-        val drawerClazz = runCatching {
-            Class.forName(DRAWER_FRAGMENT_NAME, true, lparam.classLoader)
-        }.getOrNull() ?: run {
-            XplerLog.i("[HCommentAudio] 长按抽屉 Fragment 未找到, 抽屉入口降级")
-            null
-        } ?: return
-
-        mount_drawer_hook(drawerClazz)
-        install_drawer_scanner()
-    }
-
-    /** 抽屉 onStart 是否已挂载（重挂幂等保护） */
-    private var drawer_hook_mounted = false
-
-    private fun mount_drawer_hook(drawerClazz: Class<*>) {
-        if (drawer_hook_mounted) return
-        var mounted = false
-        for (target in drawerClazz.declaredMethods) {
-            if (target.name != "onStart") continue
-            runCatching {
-                target.isAccessible = true
-                io.github.xpler.core.methodHook(target) {
-                    onAfter {
-                        hookBlockRunning(this) {
-                            io.github.xpler.xapi.XposedBridge.log("[HCommentAudio] 抽屉 onStart 回调触发")
-                            val fragment = thisObject as? androidx.fragment.app.Fragment ?: return@hookBlockRunning
-                            val dialog = (thisObject as? androidx.fragment.app.DialogFragment)?.dialog
-                                ?: return@hookBlockRunning
-
-                            // 面板由 kiwi QUI 异步渲染，延迟重试插入
-                            val handler = android.os.Handler(android.os.Looper.getMainLooper())
-                            var attempt = 0
-                            val retry = object : Runnable {
-                                override fun run() {
-                                    attempt++
-                                    val done = runCatching { try_insert_for_fragment(fragment) }.getOrDefault(false)
-                                    if (done) return
-                                    if (attempt < 12) handler.postDelayed(this, 300)
-                                }
-                            }
-                            handler.postDelayed(retry, 350)
-                        }.onFailure { XplerLog.e(it) }
-                    }
-                }
-                mounted = true
-            }.onFailure {
-                XplerLog.e(it)
-            }
-            break
-        }
-        if (mounted) drawer_hook_mounted = true
-        XplerLog.i("[HCommentAudio] 长按抽屉入口挂载=$mounted")
-    }
-
-    /**
-     * 抽屉扫描器（不依赖 hook 的兜底）。
-     *
-     * 部分引擎环境（Vector legacy + 抖音 41.x）下，Xposed hook 会「挂载成功但回调
-     * 不触发」。本扫描器只用普通 API：详情页活跃期间在主线程低频轮询，
-     * 通过宿主 FragmentManager 公开 API 感知抽屉 Fragment 打开，
-     * 再反射取其 Dialog 的 decorView，插入「保存语音」按钮。
-     */
-    private fun install_drawer_scanner() {
-        // 两个调用点（抽屉入口内部 + onInit 末尾）只注册一次
-        if (!scanner_installed.compareAndSet(false, true)) return
-        // 直接使用 DouYinMain 传入的宿主 Application（模块同步初始化阶段
-        // ActivityThread.currentApplication 尚为 null，必须用保存的引用）
-        val app = DouYinMain.hostApplication ?: run {
-            scanner_installed.set(false)
-            return
-        }
-
-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        var scanRunnable: Runnable? = null
-        var detailActive = false
-
-        fun startScan(activity: Activity) {
-            if (scanRunnable != null) return
-            val runnable = object : Runnable {
-                override fun run() {
-                    if (!detailActive || activity.isDestroyed || activity.isFinishing) {
-                        scanRunnable = null
-                        return
-                    }
-                    runCatching { scan_detail_page(activity) }.onFailure { XplerLog.e(it) }
-                    handler.postDelayed(this, 1500)
-                }
-            }
-            scanRunnable = runnable
-            handler.post(runnable)
-        }
-
-        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
-            override fun onActivityResumed(activity: Activity) {
-                if (activity.javaClass.name != DETAIL_ACTIVITY_NAME) return
-                detailActive = true
-                startScan(activity)
-            }
-
-            override fun onActivityPaused(activity: Activity) {
-                if (activity.javaClass.name == DETAIL_ACTIVITY_NAME) {
-                    detailActive = false
-                    scanRunnable?.let { handler.removeCallbacks(it) }
-                    scanRunnable = null
-                }
-            }
-
-            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-            override fun onActivityStarted(activity: Activity) {}
-            override fun onActivityStopped(activity: Activity) {}
-            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-            override fun onActivityDestroyed(activity: Activity) {}
-        })
-
-        // 模块初始化可能晚于详情页打开（宿主 hooks 延迟挂载），此时 onActivityResumed
-        // 不会回放，扫描器永远不启动。这里主动从当前窗口根反查已打开的详情页并立即拉起扫描，
-        // 保证「先开详情页、后完成初始化」的场景下长按入口同样可用。
-        // 主动检测最多重试 10 次（2s 间隔），覆盖「详情页打开晚于模块初始化」的场景
-        var detectAttempt = 0
-        val detectRunnable = object : Runnable {
-            override fun run() {
-                if (detailActive) return
-                detectAttempt++
-                val activity = find_resumed_detail_activity()
-                if (activity != null) {
-                    detailActive = true
-                    startScan(activity)
-                    XplerLog.i("[HCommentAudio] 检测到已打开的详情页, 主动启动抽屉扫描")
-                } else if (detectAttempt < 10) {
-                    handler.postDelayed(this, 2000L)
-                }
-            }
-        }
-        handler.postDelayed(detectRunnable, 1500L)
-    }
-
-    /** 反查处于前台的详情页 Activity（不依赖生命周期回调） */
-    private fun find_resumed_detail_activity(): Activity? {
-        // 路径 1：ActivityThread.mActivities（长期稳定的框架字段，直接按 resumed 状态筛选）
-        val byActivityThread = runCatching {
-            val atClass = Class.forName("android.app.ActivityThread")
-            val thread = atClass.getMethod("currentActivityThread").invoke(null)
-            val activitiesField = atClass.getDeclaredField("mActivities").apply { isAccessible = true }
-            val records = activitiesField.get(thread) as? Map<*, *>
-            records?.values?.firstNotNullOfOrNull { record ->
-                record ?: return@firstNotNullOfOrNull null
-                val recordClass = record.javaClass
-                val activity = recordClass.getDeclaredField("activity")
-                    .apply { isAccessible = true }
-                    .get(record) as? Activity
-                    ?: return@firstNotNullOfOrNull null
-                if (activity.javaClass.name != DETAIL_ACTIVITY_NAME) return@firstNotNullOfOrNull null
-                val paused = runCatching {
-                    recordClass.getDeclaredField("paused")
-                        .apply { isAccessible = true }
-                        .getBoolean(record)
-                }.getOrDefault(false)
-                activity.takeIf { !paused && !it.isFinishing && !it.isDestroyed }
-            }
-        }.getOrNull()
-        if (byActivityThread != null) return byActivityThread
-
-        // 路径 2：窗口根的 Context 反查（部分 ROM 的 mActivities 结构不同）
-        val roots = runCatching {
-            val wmg = Class.forName("android.view.WindowManagerGlobal")
-                .getMethod("getInstance").invoke(null)
-            wmg.javaClass.getDeclaredField("mViews").apply { isAccessible = true }
-                .get(wmg) as? List<*>
-        }.getOrNull() ?: return null
-
-        for (item in roots) {
-            val view = item as? View ?: continue
-            var context: android.content.Context? = view.context
-            while (context is android.content.ContextWrapper) {
-                if (context is Activity) {
-                    if (context.javaClass.name == DETAIL_ACTIVITY_NAME &&
-                        !context.isFinishing && !context.isDestroyed
-                    ) {
-                        return context
-                    }
-                    break
-                }
-                context = context.baseContext
-            }
-        }
-        return null
-    }
-
-    /** 单次扫描：检测长按抽屉是否打开，打开则插入「保存语音」按钮 */
-    private fun scan_detail_page(activity: Activity) {
-        // 路径 1：宿主 FragmentManager.fragments（公开 API；部分宿主基类可能不继承
-        // androidx FragmentActivity，失败时走路径 2）
-        val fragments = runCatching {
-            val fsm = activity.javaClass.getMethod("getSupportFragmentManager").invoke(activity)
-            fsm.javaClass.getMethod("getFragments").invoke(fsm) as? List<*>
-        }.getOrNull() ?: run {
-            null
-        }
-        if (fragments != null) {
-            for (fragment in fragments) {
-                val frag = fragment ?: continue
-                if (frag.javaClass.name != DRAWER_FRAGMENT_NAME) continue
-                if (try_insert_for_fragment(frag)) return
-            }
-        }
-
-        // 路径 2：WindowManagerGlobal.mViews 遍历进程内所有窗口根。
-        // 注意 DialogPanel 是 BottomSheetDialog（Dialog，含 QUIManager rootView），
-        // 它本身并不在 View 树里，所以不能再按 DialogPanel 类型查找；
-        // 改为定位抽屉里的原生 CommentLongPressItemView，反查其条目 Model
-        // （CommentLongPressItemModel → 上下文 → Comment → CommentAudioStruct）。
-        if (try_window_views_path()) return
-    }
-
-    /** 路径 2：遍历进程内窗口根，找到长按抽屉后插入按钮 */
-    private fun try_window_views_path(): Boolean {
-        val roots = runCatching {
-            val wmg = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
-            wmg.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(wmg) as? List<*>
-        }.getOrNull() ?: run {
-            return false
-        }
-
-        for (rootView in roots) {
-            val root = rootView as? View ?: continue
-            if (find_text_view_by_text(root, SAVE_ROW_TITLE) != null) return true
-
-            // 按宿主原生条目类型定位面板（不依赖「收藏」等易变文案）
-            val anchorItem = find_first_long_press_item(root) ?: continue
-            // 条目 View 的字段树中包含当前长按评论（Comment → CommentAudioStruct）
-            val audio = find_comment_audio(anchorItem) ?: continue
-            val vid = read_vid(audio) ?: continue
-            // 纯语音判据：抽屉里出现「保存到相册」= 该评论带图/视频，不插入
-            if (find_text_view_by_text(root, SAVE_ALBUM_TITLE) != null) continue
-
-            if (handle_panel(root, anchorItem, vid, null)) {
-                XplerLog.i("[HCommentAudio] 抽屉「保存语音」已插入（window 路径） vid=$vid")
-                return true
-            }
-        }
-        return false
-
-    }
-
-    /** 在 View 树中按类名后缀查找长按面板的原生条目（CommentLongPressItemView） */
-    private fun find_first_long_press_item(root: View): View? {
-        if (root.javaClass.name.endsWith("CommentLongPressItemView")) return root
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                find_first_long_press_item(root.getChildAt(index))?.let { return it }
-            }
-        }
-        return null
-    }
-
-    /**
-     * 找条目里的「标题」TextView。
-     *
-     * 不能直接取第一个 TextView：抽屉条目左边是**图标字体**（DuxTextView + 自定义
-     * typeface，文案是单个字形）；若把它当标题复刻，文字会变成乱码字形。
-     * 优先按宿主资源名 `id/title` 定位，其次取文字最长的那个。
-     */
-    private fun find_first_text_view(root: View): android.widget.TextView? {
-        val candidates = mutableListOf<android.widget.TextView>()
-        collect_text_views(root, candidates)
-        if (candidates.isEmpty()) return null
-
-        candidates.firstOrNull { view ->
-            runCatching {
-                view.id != View.NO_ID &&
-                    view.resources.getResourceEntryName(view.id) == "title"
-            }.getOrDefault(false)
-        }?.let { return it }
-
-        return candidates.maxByOrNull { it.text?.length ?: 0 }
-    }
-
-    private fun collect_text_views(root: View, out: MutableList<android.widget.TextView>) {
-        if (root is android.widget.TextView && !root.text.isNullOrBlank()) out.add(root)
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) collect_text_views(root.getChildAt(index), out)
-        }
-    }
-
-    /**
-     * 对单个长按抽屉 Fragment 尝试插入「保存语音」按钮。
-     * 返回 true 表示该抽屉已处理（插入成功/已有按钮/无语音数据无需插入）；
-     * 返回 false 表示面板尚未就绪，调用方可重试。
-     */
-    private fun try_insert_for_fragment(frag: Any): Boolean {
-        // Dialog → decorView（反射：宿主与模块的 Fragment 类型不同源）
-        val dialog = runCatching {
-            frag.javaClass.getMethod("getDialog").invoke(frag) as? android.app.Dialog
-        }.getOrNull() ?: return false
-        val decor = dialog.window?.decorView ?: return false
-        // 幂等靠「条目是否还在」判断：宿主动画/重排会重建面板子 View，
-        // 注入行可能被冲掉，扫描器需要在下一轮补回来。
-        if (find_text_view_by_text(decor, SAVE_ROW_TITLE) != null) {
-            return true
-        }
-        // 按宿主原生条目类型定位（不依赖「收藏」文案：已收藏时文案会变成「取消收藏」）
-        val anchorItem = find_first_long_press_item(decor) ?: return false
-
-        // 面板条目尚未铺满时不做判断：图片评论的「保存到相册」与其它条目同批渲染，
-        // 过早判断会把带图/视频评论误当成纯语音。
-        if (count_long_press_items(decor) < 3) return false
-
-        // 当前长按评论的语音数据：从抽屉 Fragment 的字段树反射下钻
-        val panelModel = find_first_by_type_suffix(frag, "PanelModel") ?: return false
-        val audio = find_comment_audio(panelModel) ?: return false
-        val vid = read_vid(audio) ?: return false
-
-        // 触发条件与「图片/视频评论出现保存到相册」一致：
-        // 抽屉里已有「保存到相册」说明该评论带图片/视频，不再插入「保存语音」。
-        if (find_text_view_by_text(decor, SAVE_ALBUM_TITLE) != null) {
-            inserted_dialogs[dialog] = true
-            XplerLog.i("[HCommentAudio] 带图/视频评论，跳过「保存语音」 vid=$vid")
-            return true
-        }
-
-        if (handle_panel(decor, anchorItem, vid, panelModel)) {
-            inserted_dialogs[dialog] = true
-            XplerLog.i("[HCommentAudio] 抽屉「保存语音」已插入 vid=$vid")
-            return true
-        }
-        return false
-    }
-
-    /**
-     * 处理已就绪的长按面板：插入「保存语音」条目（显式入口，点击才下载）。
-     * 面板本身保持原生交互（收藏/复制/举报等不受影响）。
-     */
-    private fun handle_panel(panelRoot: View, anchorItem: View, vid: String, modelHint: Any?): Boolean {
-        return find_text_view_by_text(panelRoot, SAVE_ROW_TITLE) != null ||
-            insert_save_row(panelRoot, anchorItem, vid, modelHint)
-    }
-
-    private fun parent_of(view: View): ViewGroup = view.parent as? ViewGroup
-        ?: throw IllegalStateException("条目没有父容器")
-
-    /** 统计当前抽屉里的原生条目数（用于判断面板是否已渲染完成） */
-    private fun count_long_press_items(root: View): Int {
-        var count = 0
-        if (root.javaClass.name.endsWith("CommentLongPressItemView")) count++
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                count += count_long_press_items(root.getChildAt(index))
-            }
-        }
-        return count
-    }
-
-    /**
-     * 在长按面板插入「保存语音」条目（41.3.0 界面树实测结构）。
-     *
-     * 原生抽屉每组为 `LinearLayout(5yb)`，子元素按
-     * `[条目外层 FrameLayout, 分隔线, 条目外层 FrameLayout, ...]` 排列；
-     * 每个条目 = `CommentLongPressItemView` → `ConstraintLayout` →
-     * `[FrameLayout{ SmartImageView(id/icon) }, DuxTextView(id/title), ...]`。
-     *
-     * 注入行完全复刻该结构（图标 + 标题 + 组末分隔线）：尺寸、边距、字号、
-     * 配色、按压反馈全部取自锚点条目的实测值，不硬编码像素；
-     * 图标使用宿主「保存到相册」条目的图标（见 [resolve_save_icon]）；
-     * 插入位置为锚点条目（「收藏」）所在组的末尾，不打断原生相邻条目。
-     */
-    private fun insert_save_row(panelRoot: View, anchorItem: View, vid: String, modelHint: Any?): Boolean {
-        // 锚点条目的外层包装与其所在组（条目 + 分隔线的直接父容器）
-        val wrapper = anchorItem.parent as? ViewGroup ?: return false
-        val titleView = find_first_text_view(anchorItem) ?: return false
-        val context = titleView.context
-
-        // —— 结构测量：全部取锚点条目实测值，天然适配 DPI 与版本差异 ——
-        val itemLoc = IntArray(2)
-        anchorItem.getLocationOnScreen(itemLoc)
-        val iconView = find_image_view(anchorItem)
-        var iconLeftOffset = 0
-        var iconWidth = 0
-        var iconHeight = 0
-        var titleGap = 0
-        var titleLeftOffset: Int
-        if (iconView != null) {
-            val iconLoc = IntArray(2)
-            iconView.getLocationOnScreen(iconLoc)
-            val titleLoc = IntArray(2)
-            titleView.getLocationOnScreen(titleLoc)
-            iconLeftOffset = iconLoc[0] - itemLoc[0]
-            iconWidth = iconView.width
-            iconHeight = iconView.height
-            titleLeftOffset = titleLoc[0] - itemLoc[0]
-            // 图标右缘到标题左缘的间距（实测 31px 量级，随版本实测取值）
-            titleGap = titleLeftOffset - (iconLeftOffset + iconWidth)
-        } else {
-            val titleLoc = IntArray(2)
-            titleView.getLocationOnScreen(titleLoc)
-            titleLeftOffset = titleLoc[0] - itemLoc[0]
-        }
-
-        // —— 行结构：外层占位(FrameLayout，与条目外层同参) + 内容行(图标 + 标题) ——
-        val rowWrapper = android.widget.FrameLayout(context)
-        // 按压反馈与原生条目一致：复刻条目的背景与前景（ripple 属于前景）
-        runCatching {
-            rowWrapper.background = anchorItem.background
-            rowWrapper.foreground = anchorItem.foreground
-        }
-
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = android.view.Gravity.CENTER_VERTICAL
-            // 内容起点与原生条目对齐：有图标对齐图标位，无图标对齐标题位
-            setPadding(if (iconView != null) iconLeftOffset else titleLeftOffset, 0, 0, 0)
-        }
-
-        // 图标：宿主「保存到相册」条目的图标
-        val icon = resolve_save_icon(panelRoot, modelHint, iconWidth)
-        if (icon != null && iconWidth > 0 && iconHeight > 0) {
-            val iconImageView = android.widget.ImageView(context).apply {
-                setImageDrawable(icon)
-                // 与原生条目图标一致：fitCenter，无 tint（宿主图标自带原色）
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            }
-            row.addView(iconImageView, LinearLayout.LayoutParams(iconWidth, iconHeight).apply {
-                if (titleGap > 0) marginEnd = titleGap
-            })
-        }
-
-        // 标题：样式逐项复刻锚点条目标题（字号/颜色/字重/行距/字距）
-        val saveTextView = android.widget.TextView(context).apply {
-            text = SAVE_ROW_TITLE
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, titleView.textSize)
-            setTextColor(titleView.currentTextColor)
-            typeface = titleView.typeface
-            includeFontPadding = titleView.includeFontPadding
-            setLineSpacing(titleView.lineSpacingExtra, titleView.lineSpacingMultiplier)
-            letterSpacing = titleView.letterSpacing
-        }
-        row.addView(saveTextView, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-        ))
-
-        rowWrapper.addView(row, android.widget.FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-        ))
-
-        // 整行响应：触发当前评论语音的保存；重复点击由 SaveAudioLogic 的下载中去重兜底。
-        // 行视图自身字段树不含评论模型，发出者昵称在插入阶段解析并随 tag 传递。
-        val authorHint = resolve_author_nickname(anchorItem)
-        rowWrapper.setOnClickListener {
-            XplerLog.i("[HCommentAudio] 抽屉「保存语音」点击 vid=$vid")
-            start_download(saveTextView, vid, rowWrapper.tag as? String ?: authorHint)
-        }
-        rowWrapper.tag = authorHint
-
-        // —— 插入位置：锚点条目的外层包装之后（同一分组内，紧邻「收藏」） ——
-        // 条目结构为 group → wrapper(FrameLayout) → CommentLongPressItemView；
-        // 直接加到 item 的父容器会落到单个条目的包装里（渲染到列表最上方），
-        // 必须加到 group 才是「同级条目」。
-        val group = wrapper.parent as? ViewGroup ?: parent_of(wrapper)
-        val insert_index = runCatching { group.indexOfChild(wrapper) + 1 }.getOrDefault(-1)
-        val width = if (wrapper.width > 0) wrapper.width else ViewGroup.LayoutParams.MATCH_PARENT
-        val height = if (wrapper.height > 0) wrapper.height else ViewGroup.LayoutParams.WRAP_CONTENT
-        val src = wrapper.layoutParams
-        // addView 的 LayoutParams 必须与父容器类型匹配，否则直接抛异常、插入静默失败
-        val addParams: ViewGroup.LayoutParams = when (group) {
-            is LinearLayout -> LinearLayout.LayoutParams(width, height).apply {
-                setMargins(src?.let { (it as? ViewGroup.MarginLayoutParams)?.leftMargin } ?: 0,
-                    src?.let { (it as? ViewGroup.MarginLayoutParams)?.topMargin } ?: 0,
-                    src?.let { (it as? ViewGroup.MarginLayoutParams)?.rightMargin } ?: 0,
-                    src?.let { (it as? ViewGroup.MarginLayoutParams)?.bottomMargin } ?: 0)
-            }
-            is android.widget.FrameLayout -> android.widget.FrameLayout.LayoutParams(width, height).apply {
-                src?.let { (it as? ViewGroup.MarginLayoutParams)?.let { m -> setMargins(m.leftMargin, m.topMargin, m.rightMargin, m.bottomMargin) } }
-            }
-            else -> ViewGroup.LayoutParams(width, height)
-        }
-        group.addView(rowWrapper, if (insert_index > 0) insert_index else -1, addParams)
-
-        XplerLog.i(
-            "[HCommentAudio] 抽屉「保存语音」已插入 vid=$vid icon=${icon != null}, " +
-                "iconRes=$cached_icon_res_name",
-        )
-        return true
-    }
-
-    // ---------------------------------------------------------------- //
-    //  「保存到相册」图标解析（注入行的图标来源）
-    // ---------------------------------------------------------------- //
-
-    /**
-     * 解析「保存语音」行使用的图标：宿主「保存到相册」条目的图标。
-     *
-     * 该条目只在长按带图评论时渲染进抽屉，但它的图标是宿主静态资源、
-     * 数据层常驻，因此按三路解析，任一路成功即写入进程级缓存，
-     * 之后语音评论等任意场景都能重建，不受「条目是否在场」限制：
-     *  a. 当前面板已渲染「保存到相册」条目 → 从条目实例取 Drawable，
-     *     并反射 framework 的 mResource 字段顺带记录资源名；
-     *  b. 面板数据模型（PanelModel）下钻 → 找到标题为「保存到相册」的
-     *     条目模型，按 drawable 类型校验其 Int 资源字段；
-     *  c. 进程级缓存 → 资源名 getIdentifier 重建优先，其次 Drawable 实例。
-     */
-    private fun resolve_save_icon(panelRoot: View, modelHint: Any?, iconSizePx: Int = 0): Drawable? {
-        // a. 已渲染条目：从实例直接提取（最准确，含主题态）
-        find_item_view_by_title(panelRoot, SAVE_ALBUM_TITLE)?.let { item ->
-            extract_album_icon(item)?.let { return it }
-        }
-
-        val context = find_first_text_view(panelRoot)?.context ?: return null
-
-        // b. 数据模型下钻（不依赖条目渲染）
-        probe_icon_res_name(modelHint, context)?.let { name ->
-            drawable_by_res_name(context, name)?.let { return it }
-        }
-
-        // c. 缓存（进程内 + 磁盘）：资源名优先，其次 Drawable 实例
-        load_cached_icon_name()?.let { name ->
-            drawable_by_res_name(context, name)?.let { return it }
-        }
-        cached_icon_drawable?.let {
-            return it.constantState?.newDrawable(context.resources, context.theme)?.mutate() ?: it
-        }
-        // d. 兜底：宿主「保存到相册」图标从未出现过时，用模块自绘的下载符号，
-        //    保证条目不会缺图标；一旦捕获到宿主图标会自动替换。
-        return module_fallback_icon(context, iconSizePx)
-    }
-
-    /** 模块自绘兜底图标（与语音气泡徽章同一图形）；[sizePx] 为宿主图标实测尺寸，0 表示按 24dp 推算 */
-    private fun module_fallback_icon(context: android.content.Context, sizePx: Int): Drawable? {
-        return runCatching {
-            val size = if (sizePx > 0) sizePx else android.util.TypedValue.applyDimension(
-                android.util.TypedValue.COMPLEX_UNIT_DIP, 24f, context.resources.displayMetrics,
-            ).toInt()
-            val view = io.github.fplus.core.view.VoiceDownloadIconView(context)
-            val bitmap = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bitmap)
-            view.measure(
-                View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
-            )
-            view.layout(0, 0, size, size)
-            view.draw(canvas)
-            android.graphics.drawable.BitmapDrawable(context.resources, bitmap)
-        }.getOrNull()
-    }
-
-    /** 图标资源名的磁盘缓存（宿主图标只在该条目渲染时可见，捕获一次后长期复用） */
-    private fun icon_name_file(): java.io.File? {
-        val app = DouYinMain.hostApplication ?: return null
-        return runCatching {
-            java.io.File(ConfigV1.getConfigDir(app), "comment_audio_icon.txt")
-        }.getOrNull()
-    }
-
-    private fun load_cached_icon_name(): String? {
-        cached_icon_res_name?.let { return it }
-        val name = runCatching {
-            icon_name_file()?.takeIf { it.exists() }?.readText()?.trim()?.ifEmpty { null }
-        }.getOrNull() ?: return null
-        cached_icon_res_name = name
-        return name
-    }
-
-    private fun save_cached_icon_name(name: String) {
-        cached_icon_res_name = name
-        runCatching { icon_name_file()?.writeText(name) }
-    }
-
-    /** 按标题文本定位原生抽屉条目（CommentLongPressItemView，限深 5 层防跨条目） */
-    private fun find_item_view_by_title(root: View, title: String): View? {
-        val titleView = find_text_view_by_text(root, title) ?: return null
-        var cur: View? = titleView
-        var depth = 0
-        while (cur != null && depth < 5) {
-            if (cur.javaClass.name.endsWith("CommentLongPressItemView")) return cur
-            cur = cur.parent as? View
-            depth++
-        }
-        return null
-    }
-
-    /** 在 View 子树中查找第一个 ImageView（宿主条目图标为 SmartImageView，继承 ImageView） */
-    private fun find_image_view(root: View): android.widget.ImageView? {
-        if (root is android.widget.ImageView) return root
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                find_image_view(root.getChildAt(index))?.let { return it }
-            }
-        }
-        return null
-    }
-
-    /** 从原生条目实例提取图标 Drawable，并尽可能记录资源名（framework mResource 字段） */
-    private fun extract_album_icon(item: View): Drawable? {
-        val iconView = find_image_view(item) ?: return null
-        val drawable = iconView.drawable ?: return null
-        // setImageResource 设置的图标：framework 在 mResource 字段留存 resId；
-        // 记录资源名后即可在任意场景按名重建（混淆后的数字资源名同样可用）
-        runCatching {
-            val field = android.widget.ImageView::class.java.getDeclaredField("mResource")
-            field.isAccessible = true
-            val resId = field.getInt(iconView)
-            if (resId != 0) {
-                save_cached_icon_name(iconView.resources.getResourceEntryName(resId))
-            }
-        }
-        cached_icon_drawable = drawable
-        return drawable.constantState?.newDrawable(iconView.resources)?.mutate() ?: drawable
-    }
-
-    /** 按资源名从宿主 resources 重建 Drawable（资源名来自缓存或模型下钻） */
-    private fun drawable_by_res_name(context: android.content.Context, name: String): Drawable? {
-        val resId = runCatching {
-            context.resources.getIdentifier(name, "drawable", context.packageName)
-        }.getOrDefault(0)
-        if (resId == 0) return null
-        return runCatching {
-            androidx.appcompat.content.res.AppCompatResources.getDrawable(context, resId)
-        }.getOrNull()
-    }
-
-    /**
-     * 从宿主面板数据模型下钻「保存到相册」条目的图标资源名。
-     * 条目模型在数据层常驻（是否渲染由业务过滤），该路径不受渲染限制；
-     * Int 资源字段先按应用资源段 0x7f... 粗筛，再用 getResourceTypeName
-     * 校验确为 drawable，避免误拿 type/color 等普通整型。
-     */
-    private fun probe_icon_res_name(modelRoot: Any?, context: android.content.Context): String? {
-        if (modelRoot == null) return null
-        val queue = ArrayDeque<Any>()
-        val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
-        queue.addLast(modelRoot)
-        var inspected = 0
-        while (queue.isNotEmpty() && inspected < 160) {
-            val obj = queue.removeFirst()
-            if (!seen.add(obj)) continue
-            inspected++
-
-            // 展开：集合/Map 的元素 + 普通对象的声明字段
-            val values: List<Any?> = when (obj) {
-                is Map<*, *> -> obj.values.take(32)
-                is Collection<*> -> obj.take(32)
-                else -> obj.javaClass.declaredFields
-                    .take(64)
-                    .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
-                    .mapNotNull { field ->
-                        runCatching {
-                            field.isAccessible = true
-                            field.get(obj)
-                        }.getOrNull()
-                    }
-            }
-
-            var titleHit = false
-            var drawableRes = 0
-            for (value in values) {
-                when (value) {
-                    is String -> if (value == SAVE_ALBUM_TITLE) titleHit = true
-                    is Int -> {
-                        // 应用资源段粗筛 + drawable 类型校验（非资源整型在校验时抛异常被吞掉）
-                        if (value > 0x7f000000 && value < 0x80000000 && drawableRes == 0) {
-                            val isDrawable = runCatching {
-                                context.resources.getResourceTypeName(value) == "drawable"
-                            }.getOrDefault(false)
-                            if (isDrawable) drawableRes = value
-                        }
-                    }
-                    null -> {}
-                    else -> {
-                        val isLeaf = value is String || value is Number || value is Boolean ||
-                            value is View || value is android.content.Context
-                        if (!isLeaf && seen.size < 256) queue.addLast(value)
-                    }
-                }
-            }
-            if (titleHit && drawableRes != 0) {
-                val name = runCatching { context.resources.getResourceEntryName(drawableRes) }.getOrNull()
-                if (!name.isNullOrBlank()) {
-                    save_cached_icon_name(name)
-                    return name
-                }
-            }
-        }
-        return null
-    }
-
-    /** 在 View 树中按文字查找可见 TextView */
-    private fun find_text_view_by_text(root: View, text: String): android.widget.TextView? {
-        if (root is android.widget.TextView && root.text?.toString() == text && root.width > 0) return root
-        if (root is ViewGroup) {
-            for (index in 0 until root.childCount) {
-                find_text_view_by_text(root.getChildAt(index), text)?.let { return it }
-            }
-        }
-        return null
-    }
-
-    /** 从对象图按类型后缀找第一个匹配实例（限深限广，防止大对象爆炸） */
     private fun find_first_by_type_suffix(root: Any, suffix: String): Any? {
         val queue = ArrayDeque<Any>()
         val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
@@ -1334,7 +745,21 @@ class HCommentAudio : BaseHook() {
 
     private fun install_detail_launch_retry() {
         io.github.fplus.plugin.proxy.v1.PluginBridge.onceActivityLaunched(DETAIL_ACTIVITY_NAME) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            val handler = android.os.Handler(android.os.Looper.getMainLooper())
+            // 详情页启动后多轮锚定补扫：徽章与点击下载不依赖 Xposed hook
+            // （反射解析 + 视图注入），即使早期 hook 被启动优化窗口冲掉，
+            // 该路径仍能秒级提供「气泡右缘徽章 + 点击下载」。
+            for (delay in longArrayOf(2000L, 6000L)) {
+                handler.postDelayed({
+                    runCatching {
+                        find_resumed_detail_activity()?.window?.decorView?.let { decor ->
+                            arm_bubble_sweep(decor)
+                            sweep_bare_bubbles(decor)
+                        }
+                    }.onFailure { XplerLog.e(it) }
+                }, delay)
+            }
+            handler.postDelayed({
                 runCatching {
                     // 强制初始化语音气泡类：从「仅加载」提升为「已初始化」
                     Class.forName(AUDIO_CLASS_NAME, true, lparam.classLoader)

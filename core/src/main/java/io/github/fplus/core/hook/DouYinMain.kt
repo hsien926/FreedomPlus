@@ -224,6 +224,19 @@ class DouYinMain private constructor(private val app: Application) {
             )
             XplerLog.i("[DouYinMain] init-step 5/5: DexkitBuilder 完成")
 
+            // 评论区语音下载提前挂载（秒级可用）：
+            // 主链路（绑定解析换流 JSON 直链 + 气泡徽章注入 + 点击下载）不依赖
+            // Xposed hook——反射解析 + 视图注入，不会被启动优化窗口冲掉；
+            // 长按直下依赖 dispatchTouchEvent hook，若被冲掉，installHostHooks
+            // 的 60s 批次会重新安装（重复回调由 SaveAudioLogic 下载去重与
+            // 图标 tag 幂等兜住）。
+            runCatching {
+                XplerLog.i("[DouYinMain] 语音下载提前挂载")
+                HCommentAudio()
+            }.onFailure {
+                XplerLog.e("[DouYinMain] 语音下载提前挂载失败: ${it.javaClass.name}: ${it.message}")
+            }
+
         }.onFailure {
             XplerLog.e(it)
             XplerLog.i("[DouYinMain] init-step 失败: ${it.javaClass.name}: ${it.message}")
