@@ -2,12 +2,12 @@
 
 ## 1.6.0 / 160
 
-- 长按语音评论的抽屉新增「保存语音」条目：样式、布局、层级与交互参照「收藏」条目，插入在其同级；图标优先复用宿主「保存到相册」资源（经界面树定位 `id/icon` 解析，磁盘持久化缓存），资源不可见时用模块自绘下载符号兜底；仅纯语音评论显示——抽屉里出现「保存到相册」即视为带图/视频评论并跳过；条目被宿主动画/重排冲掉时自动补插。
+- 长按语音评论的抽屉新增「保存语音」条目：样式、布局、层级与交互参照「收藏」条目，插入在其同级，保存文件名为 `昵称_voice_<时间戳>`；图标优先复用宿主「保存到相册」资源（经界面树定位 `id/icon` 解析，磁盘持久化缓存），资源不可见时用模块自绘下载符号兜底；仅纯语音评论显示——抽屉里出现「保存到相册」即视为带图/视频评论并跳过；条目被宿主动画/重排冲掉时自动补插。
 - 适配抖音 41.3.0 语音播放链路：真机验证该版本语音播放完全不回调 `TTVideoEngine` / `VideoModel` / `MediaPlayer`（纯 native 管线）；绑定阶段解析 `CommentAudioStruct` 自带的 VOD 换流 JSON（`video_list[0].main_url`）获得直链，并捕获 `AudioPlayer` 引擎实例与宿主媒体缓存（cachev2 `.mdl` 即完整音频容器）作为无 JSON 时的兜底。
 - 修复「模块设置」入口：从模块 App 点模块设置时可能落到抖音「关于」页或没反应。三处补齐——(1) stub 实例化增加框架级 `Instrumentation.newActivity` 兜底与 `pending` 记录，代理被宿主重写时不再露出 stub；(2) 跳转同时处理 `onNewIntent`，已在运行的 MainActivity 也能进设置；(3) 核心初始化阶段提前挂跳转 Hook，抖音被冷启动时同样生效。`ModuleSettingHelper.handleLaunchExtra` 统一入口，靠消费 `startModuleSetting` 标记保证只跳一次。
 - 迁移到 libxposed 现代 API 102（`io.github.libxposed:api:102.0.0`，`compileOnly`）：入口改为 `XposedModule` + `META-INF/xposed/{java_init.list,module.prop,scope.list}`，移除 `assets/xposed_init` 与旧 xposed 元数据；新增内部适配层 `io.github.xpler.xapi`，按旧 `XC_MethodHook` / `XposedHelpers` 语义实现，业务 Hook 代码零改写。要求支持 API 101+ 的框架（LSPosed 1.9+ 现代 API / Vector 2.x）。真机 225 个 Hook 安装 0 失败；R8 需要 `-keep class io.github.xpler.xapi.**`，否则 `Hooker.intercept` 被改名导致 Hook 静默失效。详见 [迁移说明](<docs/迁移-libxposed-102.md>)。
 - 新增评论区语音消息下载：语音气泡右缘新增下载图标点击保存，或在长按抽屉点「保存语音」；41.3.0 起评论数据自带 VOD 换流 JSON，绑定即解析出直链，**无需先播放**；直链缺失时按「播放器路径记录 → 宿主缓存直取」三级兜底，均未命中才提示先播放；保存位置与背景音乐一致（`Download/Freedom/audio`），扩展名跟随直链（m4a/mp4 等），重复点击有进行中保护，成功/失败均 Toast 并刷新媒体库；地址缓存容量上限 64 条。语音数据定位兼容未混淆类名与 DexKit 特征（`setTag("CommentAudioView")` + `CommentAudioStruct` 字段）双路，定位失败时功能整体跳过。
-- 新增 41.3.0 适配：包内适配列表加入 41.3.0；DexKit 缓存版本升到 34（新增 commentCellAudioView / videoModel 两条定位）。
+- 新增 41.3.0 / 41.4.0 适配：包内适配列表加入 41.3.0、41.4.0；DexKit 缓存版本升到 34（新增 commentCellAudioView / videoModel 两条定位，宿主版本变更自动重扫）。
 - 修复 41.x（Vector 引擎）下模块可能不启动：宿主 Application 已创建时 `onCreate` hook 永不触发，新增「主线程异步消息」兑底入口（不受抖音启动期同步屏障阻塞），与原 Application hook、`attachBaseContext` 锚点三路触发，由 `DouYinMain.ensureInit` 幂等保护。
 - 新增全屏沉浸与底部导航控制：隐藏指定 tab、底部导航透明度（只压 tab 自身）、全局沉浸（清底栏背景/蒙层，进出二级页自动还原）、不透明地点标签、底 bar 跟随视频控件透明度、直播页底部信息块与压暗层处理。
 - 新增手势误触复确认：底部「首页」/ 顶部「推荐」再点一次才确认刷新，头像「关注」点击前确认；长按 ≥400ms 交还宿主，主界面不在前台时一律放行。

@@ -11,6 +11,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import com.freegang.extension.dip2px
+import com.freegang.extension.pureFileName
 import com.freegang.ktutils.log.KLogCat
 import io.github.xpler.xapi.XposedHelpers
 import io.github.fplus.core.base.BaseHook
@@ -62,6 +63,9 @@ class HCommentAudio : BaseHook() {
 
         /** 宿主语音数据结构的全名（绑定方法参数、反射取 vid 都基于它） */
         private const val AUDIO_STRUCT_NAME = "com.ss.android.ugc.aweme.comment.model.CommentAudioStruct"
+
+        /** 评论模型（含发出者 user），与语音结构体同属未混淆数据类 */
+        private const val COMMENT_MODEL_NAME = "com.ss.android.ugc.aweme.comment.model.Comment"
 
         /** 语音气泡宿主类全名（40.x 原生列表；强制初始化与重挂使用） */
         private const val AUDIO_CLASS_NAME = "com.ss.android.ugc.aweme.comment.audiocomment.ui.CommentCellAudioView"
@@ -944,11 +948,14 @@ class HCommentAudio : BaseHook() {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
         ))
 
-        // 整行响应：触发当前评论语音的保存；重复点击由 SaveAudioLogic 的下载中去重兜底
+        // 整行响应：触发当前评论语音的保存；重复点击由 SaveAudioLogic 的下载中去重兜底。
+        // 行视图自身字段树不含评论模型，发出者昵称在插入阶段解析并随 tag 传递。
+        val authorHint = resolve_author_nickname(anchorItem)
         rowWrapper.setOnClickListener {
             XplerLog.i("[HCommentAudio] 抽屉「保存语音」点击 vid=$vid")
-            start_download(saveTextView, vid)
+            start_download(saveTextView, vid, rowWrapper.tag as? String ?: authorHint)
         }
+        rowWrapper.tag = authorHint
 
         // —— 插入位置：锚点条目的外层包装之后（同一分组内，紧邻「收藏」） ——
         // 条目结构为 group → wrapper(FrameLayout) → CommentLongPressItemView；
@@ -1224,7 +1231,12 @@ class HCommentAudio : BaseHook() {
      * 这里展开集合元素（限量），同时对字段值按目标类型直接短路。
      */
     private fun find_comment_audio(root: Any): Any? {
-        if (root.javaClass.name == AUDIO_STRUCT_NAME) return root
+        return find_by_exact_class(root, AUDIO_STRUCT_NAME)
+    }
+
+    /** 广度优先下钻对象图，返回首个运行时类名完全匹配的对象（限 5 轮 / 256 节点） */
+    private fun find_by_exact_class(root: Any, className: String): Any? {
+        if (root.javaClass.name == className) return root
 
         val queue = ArrayDeque<Any>()
         val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
@@ -1252,7 +1264,7 @@ class HCommentAudio : BaseHook() {
 
                 for (value in values) {
                     if (value == null) continue
-                    if (value.javaClass.name == AUDIO_STRUCT_NAME) return value
+                    if (value.javaClass.name == className) return value
                     val isLeaf = value is String || value is Number || value is Boolean ||
                         value is View || value is android.content.Context
                     if (!isLeaf && seen.size < 256) queue.addLast(value)
@@ -1261,6 +1273,59 @@ class HCommentAudio : BaseHook() {
             round++
         }
         return null
+    }
+
+    /**
+     * 解析语音评论的发出者昵称：从气泡/抽屉条目出发下钻对象图找到评论模型，
+     * 取其 user 字段（`profile.model.User`，未混淆）的 nickname，退回 uniqueId / shortId。
+     */
+    private fun resolve_author_nickname(root: Any): String? {
+        val comment = find_by_exact_class(root, COMMENT_MODEL_NAME) ?: return null
+        val user = runCatching {
+            comment.javaClass.declaredFields
+                .filter { it.type.name.endsWith("profile.model.User") }
+                .mapNotNull { field ->
+                    runCatching {
+                        field.isAccessible = true
+                        field.get(comment)
+                    }.getOrNull()
+                }
+                .firstOrNull()
+        }.getOrNull() ?: return null
+
+        // 字段名未混淆（Gson 模型以 JSON 名命名），按优先级取展示名
+        val preferences = listOf(
+            setOf("nickname", "nick_name"),
+            setOf("uniqueId", "unique_id"),
+            setOf("shortId", "short_id"),
+        )
+        for (candidates in preferences) {
+            val value = runCatching {
+                user.javaClass.declaredFields
+                    .filter { it.type == String::class.java && !java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                    .filter { it.name in candidates }
+                    .mapNotNull { field ->
+                        runCatching {
+                            field.isAccessible = true
+                            field.get(user) as? String
+                        }.getOrNull()
+                    }
+                    .firstOrNull { !it.isNullOrBlank() }
+            }.getOrNull()
+            if (!value.isNullOrBlank()) return value
+        }
+        return null
+    }
+
+    /** 构建保存文件名：`昵称_voice_<时间戳>`，昵称缺失时退回 `voice_<时间戳>` */
+    private fun build_voice_filename(view: View, authorHint: String?): String {
+        val nickname = (authorHint ?: resolve_author_nickname(view))
+            ?.pureFileName
+            ?.trim()
+            ?.take(24)
+            .orEmpty()
+        val timestamp = System.currentTimeMillis() / 1000
+        return if (nickname.isEmpty()) "voice_$timestamp" else "${nickname}_voice_$timestamp"
     }
 
     // ---------------------------------------------------------------- //
@@ -1287,12 +1352,12 @@ class HCommentAudio : BaseHook() {
     }
 
     /** 触发保存：无缓存地址时短暂等待换流结果，仍未命中则引导先播放一次 */
-    private fun start_download(view: View, vid: String) {
+    private fun start_download(view: View, vid: String, authorHint: String? = null) {
 
         // 三层解析：直链 → 已记录的本地缓存文件 → 引擎当前播放文件
         val url = AudioUrlCache.getUrl(vid)
         if (url != null) {
-            do_download(view, vid, url)
+            do_download(view, vid, url, authorHint)
             return
         }
         val cached = AudioUrlCache.getFilePath(vid)
@@ -1306,7 +1371,7 @@ class HCommentAudio : BaseHook() {
             runCatching {
                 val retryUrl = AudioUrlCache.getUrl(vid)
                 if (retryUrl != null) {
-                    do_download(view, vid, retryUrl)
+                    do_download(view, vid, retryUrl, authorHint)
                     return@runCatching
                 }
                 val retryFile = AudioUrlCache.getFilePath(vid)
@@ -1379,9 +1444,10 @@ class HCommentAudio : BaseHook() {
         }
     }.getOrDefault(false)
 
-    private fun do_download(view: View, vid: String, url: String) {
+    private fun do_download(view: View, vid: String, url: String, authorHint: String? = null) {
         XplerLog.i("[HCommentAudio] 开始保存 vid=$vid")
-        // 默认保存路径与视频/图片/音乐一致：`Download/Freedom/audio`，文件名 voice_<时间戳>
-        SaveAudioLogic(this, view.context, url, "voice_${System.currentTimeMillis() / 1000}")
+        // 保存路径与视频/图片/音乐一致：`Download/Freedom/audio`，
+        // 文件名 `昵称_voice_<时间戳>`（昵称解析失败时退回 voice_<时间戳>）
+        SaveAudioLogic(this, view.context, url, build_voice_filename(view, authorHint))
     }
 }
