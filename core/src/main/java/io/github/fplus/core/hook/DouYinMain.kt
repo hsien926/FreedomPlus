@@ -350,21 +350,33 @@ class DouYinMain private constructor(private val app: Application) {
         val libDexkit = libDir.child("libdexkit.so")
         val libMmkv = libDir.child("libmmkv.so")
 
-        if (!libDexkit.exists() || !libMmkv.exists()) {
-            val dexkitSo = "lib/${abi}/libdexkit.so"
-            val mmkbSo = "lib/${abi}/libmmkv.so"
+        val dexkitSo = "lib/${abi}/libdexkit.so"
+        val mmkbSo = "lib/${abi}/libmmkv.so"
 
-            val zipFile = ZipFile(XplerModule.modulePath)
-            zipFile.getInputStream(zipFile.getEntry(dexkitSo)).use { input ->
-                libDexkit.outputStream().use { output ->
-                    input.copyTo(output)
+        // 16 KB 页兼容：模块升级后 APK 内的 .so 会被替换，仅判断文件是否存在会继续复用
+        // 旧版（4 KB 对齐）库，导致在 16 KB 页设备上加载失败。这里按文件大小差异判断，
+        // 本地副本与 APK 内不一致时重新提取。
+        val zipFile = ZipFile(XplerModule.modulePath)
+        try {
+            val dexkitEntry = zipFile.getEntry(dexkitSo)
+            val mmkvEntry = zipFile.getEntry(mmkbSo)
+
+            if (!libDexkit.exists() || libDexkit.length() != dexkitEntry.size) {
+                zipFile.getInputStream(dexkitEntry).use { input ->
+                    libDexkit.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
             }
-            zipFile.getInputStream(zipFile.getEntry(mmkbSo)).use { input ->
-                libMmkv.outputStream().use { output ->
-                    input.copyTo(output)
+            if (!libMmkv.exists() || libMmkv.length() != mmkvEntry.size) {
+                zipFile.getInputStream(mmkvEntry).use { input ->
+                    libMmkv.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
                 }
             }
+        } finally {
+            zipFile.close()
         }
 
         System.load(libDexkit.absolutePath)
