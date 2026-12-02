@@ -34,6 +34,38 @@ object AudioUrlCache {
         }
     }
 
+    /** 最近一次「用户点播的语音 vid」与时间戳：媒体层拿到的直链按它归属 */
+    private var pendingVid: String? = null
+    private var pendingAt = 0L
+
+    /** 点播窗口：用户点开语音后这段时间内出现的媒体 URL 视为该语音的直链 */
+    private const val PLAY_WINDOW_MS = 20_000L
+
+    /**
+     * 记录一次「用户点了这个语音气泡」。
+     *
+     * 41.3.0 的语音播放不走 TTVideoEngine/VideoModel（实测这两个类的方法完全不回调），
+     * 直链只能从播放器本身拿到；而播放器不知道 vid，所以用「最近点播的 vid」做归属。
+     */
+    @Synchronized
+    fun markPlayRequest(vid: String?) {
+        if (vid.isNullOrBlank()) return
+        pendingVid = vid
+        pendingAt = android.os.SystemClock.elapsedRealtime()
+        KLogCat.tagI(TAG, "记录点播 vid=$vid")
+    }
+
+    /** 媒体层拿到直链时调用：落在点播窗口内则归属到 [pendingVid] */
+    @Synchronized
+    fun putUrlForPending(url: String): Boolean {
+        val vid = pendingVid ?: return false
+        if (android.os.SystemClock.elapsedRealtime() - pendingAt > PLAY_WINDOW_MS) return false
+        if (!url.startsWith("http")) return false
+        urlMap[vid] = url
+        KLogCat.tagI(TAG, "语音地址已缓存(媒体层) vid=$vid")
+        return true
+    }
+
     /** 记录引擎收到的 vid（TTVideoEngine.setVideoID hook 调用） */
     @Synchronized
     fun noteVid(vid: String?) {
