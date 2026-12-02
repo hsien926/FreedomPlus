@@ -89,8 +89,15 @@ class HCommentAudio : BaseHook() {
     /** 语音气泡 → vid（WeakHashMap：View 被回收后映射自动消失） */
     private val audioVids = WeakHashMap<View, String>()
 
-    /** 语音气泡 → 下载徽章（每气泡独立图标；外壳容器内多图标共存） */
+    /** 语音气泡 → 下载徽章（每气泡独立图标；单元格内多图标共存） */
     private val icon_by_bubble = WeakHashMap<View, VoiceDownloadIconView>()
+
+    /** 气泡 → 对齐动作：滚动/补扫时统一刷新，保证图标始终贴在气泡右缘 */
+    private val icon_align_by_bubble = WeakHashMap<View, () -> Unit>()
+
+    private fun align_all_icons() {
+        icon_align_by_bubble.values.toList().forEach { runCatching { it() } }
+    }
 
     /** 长按手势的 DOWN 记录 */
     private class DownInfo(val time: Long, val x: Float, val y: Float)
@@ -122,6 +129,35 @@ class HCommentAudio : BaseHook() {
             install_view_hooks()
         }
         install_detail_launch_retry()
+        start_bubble_sweep_ticker()
+    }
+
+    /**
+     * 周期性扫描当前窗口，为所有可见语音气泡补挂下载按钮。
+     *
+     * 宿主评论区可能在多种 Activity / 底部弹层中打开，且滚动时不一定触发
+     * decor 布局；只靠 bind hook + 布局监听会漏挂（徽章时有时无）。
+     * 这里每 2 秒扫一次当前前台窗口，发现没有按钮的气泡立即补上。
+     */
+    private val sweep_ticker_started = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private fun start_bubble_sweep_ticker() {
+        if (!sweep_ticker_started.compareAndSet(false, true)) return
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        val tick = object : Runnable {
+            override fun run() {
+                runCatching {
+                    val activity = com.freegang.ktutils.app.KActivityUtils.getActiveActivity()
+                    val decor = activity?.window?.decorView
+                    if (decor != null) {
+                        sweep_bare_bubbles(decor)
+                        align_all_icons()
+                    }
+                }.onFailure { XplerLog.e(it) }
+                handler.postDelayed(this, 2000L)
+            }
+        }
+        handler.postDelayed(tick, 1000L)
     }
 
 
@@ -305,11 +341,19 @@ class HCommentAudio : BaseHook() {
     /** 在窗口 decor 上锚定补扫监听（幂等：同一 decor 只挂一次） */
     private fun arm_bubble_sweep(decor: View): Boolean {
         if (!swept_decors.add(decor)) return false
-        decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        val sweep = {
             val now = android.os.SystemClock.elapsedRealtime()
-            if (now - last_sweep_at < 300) return@addOnLayoutChangeListener
-            last_sweep_at = now
-            sweep_bare_bubbles(decor)
+            if (now - last_sweep_at >= 300) {
+                last_sweep_at = now
+                sweep_bare_bubbles(decor)
+            }
+        }
+        decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sweep() }
+        // 评论列表滚动时时序上不会触发 decor 布局，必须监听滚动，
+        // 否则新进入视口的语音气泡不会补挂下载按钮（时有时无的根因之一）。
+        decor.viewTreeObserver.addOnScrollChangedListener {
+            sweep()
+            align_all_icons()
         }
         return true
     }
@@ -343,12 +387,12 @@ class HCommentAudio : BaseHook() {
             ?: audio?.let { read_vid(it) }
             ?: find_struct_via_comment_ancestors(root)?.let { read_vid(it) }
 
-        if (vid == null) {
-            schedule_bare_bubble_retry(root)
-            return false
+        if (vid != null) {
+            audioVids[root] = vid
+            if (audio != null) cache_struct_url(vid, audio)
         }
-        audioVids[root] = vid
-        if (audio != null) cache_struct_url(vid, audio)
+        // 图标与 vid 解耦：每个语音气泡先挂下载按钮，点击时再解析 vid/直链。
+        // 旧逻辑拿不到 vid 就不挂图标，导致部分气泡永远没有按钮（时有时无）。
         attach_download_icon(root)
         return true
     }
@@ -561,7 +605,11 @@ class HCommentAudio : BaseHook() {
         // 同时锚定 decor，此后窗口内任何布局变化都会持续补扫。
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             runCatching {
-                val activity = find_resumed_detail_activity() ?: return@runCatching
+                // 不能只认 DetailActivity：41.4.0 的评论区可能在
+                // DetailActivity / UltraDetailActivity / FlowPageActivity 等
+                // 多种宿主页面中打开，限定类名会导致补扫永远不启动。
+                val activity = com.freegang.ktutils.app.KActivityUtils.getActiveActivity()
+                    ?: return@runCatching
                 val decor = activity.window?.decorView ?: return@runCatching
                 arm_bubble_sweep(decor)
                 sweep_bare_bubbles(decor)
@@ -732,59 +780,28 @@ class HCommentAudio : BaseHook() {
         XplerLog.i("[HCommentAudio] 换流直链已缓存 vid=$vid")
     }
 
-    /** 判断容器是否为 ConstraintLayout（按类名判断，避免直接引用宿主/可选依赖类） */
-    private fun isConstraintLayout(view: View): Boolean {
-        var type: Class<*>? = view.javaClass
-        while (type != null) {
-            if (type.name == "androidx.constraintlayout.widget.ConstraintLayout") return true
-            type = type.superclass
-        }
-        return false
-    }
-
-    /** 判断容器是否为 RecyclerView（不能直接向列表 addView，否则宿主布局时空指针） */
-    private fun isRecyclerView(view: View): Boolean {
-        var type: Class<*>? = view.javaClass
-        while (type != null) {
-            if (type.name == "androidx.recyclerview.widget.RecyclerView") return true
-            type = type.superclass
-        }
-        return false
-    }
-
-    /** 在语音气泡（FrameLayout 容器）右缘注入下载图标徽章 */
+    /**
+     * 在每个语音气泡右侧注入下载按钮。
+     *
+     * 关键点：图标挂在气泡的**父容器（评论单元格）**里，而不是评论面板外壳。
+     * 单元格会随 RecyclerView 滚动/复用一起移动，所以图标天然跟随气泡，
+     * 不再需要监听滚动去同步坐标；也不会因为挂到列表外壳而“位置固定不动”。
+     * 图标带独立 id，宿主 ConstraintSet.clone 不会崩溃；被宿主差分刷新移除后，
+     * 周期补扫（start_bubble_sweep_ticker）会重新补挂。
+     */
     private fun attach_download_icon(view: View) {
-        // 该气泡已注入过则跳过（图标与对齐监听随首个绑定建立，数据更新时复用）
-        if (icon_by_bubble[view] != null) return
+        // 已存在且仍在视图树里才跳过；宿主重建单元格后旧图标会脱离视图树，
+        // 必须重新注入，否则会出现「时而有时而无」。
+        val previous = icon_by_bubble[view]
+        if (previous != null) {
+            if (previous.parent != null) return
+            icon_by_bubble.remove(view)
+        }
+        if (view.findViewWithTag<VoiceDownloadIconView>(VoiceDownloadIconView.viewTag) != null) return
 
-        // 落位容器：评论列表（CommentRecyclerView）的父容器——评论面板外壳。
-        // 不能挂进列表单元格（ConstraintLayout）：宿主的差分刷新会持续移除
-        // 「陌生子 View」，注入的图标会被反复删除（时有时无的机制根源）。
-        // 外壳容器不参与列表差分，每个语音气泡的图标稳定驻留且可命中点击。
-        var container: ViewGroup? = null
-        var hop = view.parent as? ViewGroup
-        var closerToBubble: View = view
-        var hops = 0
-        while (hop != null && hops < 8) {
-            if (hop.javaClass.simpleName == "CommentRecyclerView") {
-                // 必须挂到评论列表的父容器（评论面板外壳）。
-                // 不能是列表自身：RecyclerView 会把直接 addView 的图标当成
-                // 没有 ViewHolder 的子 View，下一次 dispatchLayout 在
-                // findMinMaxChildLayoutPositions 里空指针直接崩溃。
-                container = hop.parent as? ViewGroup
-                break
-            }
-            closerToBubble = hop
-            hop = hop.parent as? ViewGroup
-            hops++
-        }
-        // 兜底容器同样不能是 ConstraintLayout（ConstraintSet.clone 要求子 View 有 id）
-        // 或 RecyclerView（无 ViewHolder 子 View 会崩溃）。
-        // 找不到安全容器时放弃本次注入，后续绑定/扫描会再试。
-        val fallback = (view.parent as? ViewGroup)?.takeUnless {
-            isConstraintLayout(it) || isRecyclerView(it)
-        }
-        val host: ViewGroup = container ?: fallback ?: return
+        val host = view.parent as? ViewGroup ?: return
+        // 不能直接挂进 RecyclerView（无 ViewHolder 子 View 会在布局时崩溃）
+        if (host.javaClass.name == "androidx.recyclerview.widget.RecyclerView") return
 
         val icon = VoiceDownloadIconView(view.context)
         val margin = VoiceDownloadIconView.ICON_MARGIN_DP.dip2px()
@@ -796,29 +813,61 @@ class HCommentAudio : BaseHook() {
         }
         icon_by_bubble[view] = icon
 
-        // 对齐：图标左缘 = 气泡行右缘 + 间距；垂直中心 = 气泡行中心。
-        // 用窗口坐标差值换算 icon.x/y（外壳坐标系），气泡行布局变化
-        //（播放/换数据）与图标自身测量完成时都会重新对齐。
-        val align = {
+        // 气泡被回收/移出窗口时同步移除图标，避免单元格复用给普通文字评论后
+        // 残留一个“下载按钮”（截图里文字评论下方出现图标的根因）。
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewDetachedFromWindow(v: View) {
+                icon_align_by_bubble.remove(v)
+                val stale = icon_by_bubble.remove(v) ?: return
+                runCatching { (stale.parent as? ViewGroup)?.removeView(stale) }
+            }
+
+            override fun onViewAttachedToWindow(v: View) = Unit
+        })
+
+        // 定位到气泡右缘：icon 是单元格的子 View，随单元格一起滚动。
+        // 用 icon.left/top 抵消宿主给它的初始布局位置，避免坐标叠加。
+        val align: () -> Unit = {
             runCatching {
-                val bubbleRow = bubbleRow(view) ?: return@runCatching
-                if (bubbleRow.width <= 0 || icon.height <= 0) return@runCatching
-                val rowLoc = IntArray(2)
-                bubbleRow.getLocationInWindow(rowLoc)
+                if (!view.isAttachedToWindow || !icon.isAttachedToWindow) return@runCatching
+                // 只给真正可见的气泡显示图标；滚出屏幕/被回收的单元格隐藏，
+                // 避免图标残留在列表边缘（截图里左侧游离的下载按钮）。
+                val visibleRect = android.graphics.Rect()
+                val visible = view.isShown && view.getGlobalVisibleRect(visibleRect) &&
+                    visibleRect.height() > 8
+                if (!visible) {
+                    icon.visibility = View.INVISIBLE
+                    return@runCatching
+                }
+                icon.visibility = View.VISIBLE
+
+                val bubbleLoc = IntArray(2)
+                view.getLocationInWindow(bubbleLoc)
                 val hostLoc = IntArray(2)
                 host.getLocationInWindow(hostLoc)
-                icon.x = (rowLoc[0] + bubbleRow.width + margin - hostLoc[0]).toFloat()
-                icon.y = (rowLoc[1] + bubbleRow.height / 2f - icon.height / 2f - hostLoc[1]).toFloat()
+                icon.x = (bubbleLoc[0] + view.width + margin - hostLoc[0] - icon.left).toFloat()
+                icon.y = (bubbleLoc[1] + view.height / 2f - icon.height / 2f - hostLoc[1] - icon.top).toFloat()
             }
+            Unit
         }
-        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
-        view.addOnLayoutChangeListener(listener)
-        icon.addOnLayoutChangeListener(listener)
-        bubbleRow(view)?.addOnLayoutChangeListener(listener)
-        view.post { align() }
+        icon_align_by_bubble[view] = align
+        icon.visibility = View.INVISIBLE
+        view.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
+        icon.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
+        host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
+        icon.post { align() }
 
         icon.setOnClickListener {
-            val vid = audioVids[view] ?: return@setOnClickListener
+            // 点击时再解析 vid：部分版本绑定阶段拿不到 CommentAudioStruct，
+            // 但点击时对象图/祖先模型已经可用。
+            val vid = audioVids[view]
+                ?: find_comment_audio(view)?.let { read_vid(it) }
+                ?: find_struct_via_comment_ancestors(view)?.let { read_vid(it) }
+            if (vid == null) {
+                runCatching { showToast(view.context, "请先播放语音") }
+                return@setOnClickListener
+            }
+            audioVids[view] = vid
             XplerLog.i("[HCommentAudio] 图标点击下载 vid=$vid")
             start_download(view, vid)
         }
@@ -840,15 +889,6 @@ class HCommentAudio : BaseHook() {
         }
         KLogCat.tagI(TAG, "下载图标已注入")
         XplerLog.i("[HCommentAudio] 下载图标已注入")
-    }
-
-    /** 音频容器里承载气泡行的 LinearLayout（播放键 + 波形 + 时长） */
-    private fun bubbleRow(view: View): android.widget.LinearLayout? {
-        val group = view as? ViewGroup ?: return null
-        return (0 until group.childCount)
-            .map { group.getChildAt(it) }
-            .filterIsInstance<android.widget.LinearLayout>()
-            .firstOrNull()
     }
 
     private fun find_first_by_type_suffix(root: Any, suffix: String): Any? {
