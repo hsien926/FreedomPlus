@@ -732,6 +732,26 @@ class HCommentAudio : BaseHook() {
         XplerLog.i("[HCommentAudio] 换流直链已缓存 vid=$vid")
     }
 
+    /** 判断容器是否为 ConstraintLayout（按类名判断，避免直接引用宿主/可选依赖类） */
+    private fun isConstraintLayout(view: View): Boolean {
+        var type: Class<*>? = view.javaClass
+        while (type != null) {
+            if (type.name == "androidx.constraintlayout.widget.ConstraintLayout") return true
+            type = type.superclass
+        }
+        return false
+    }
+
+    /** 判断容器是否为 RecyclerView（不能直接向列表 addView，否则宿主布局时空指针） */
+    private fun isRecyclerView(view: View): Boolean {
+        var type: Class<*>? = view.javaClass
+        while (type != null) {
+            if (type.name == "androidx.recyclerview.widget.RecyclerView") return true
+            type = type.superclass
+        }
+        return false
+    }
+
     /** 在语音气泡（FrameLayout 容器）右缘注入下载图标徽章 */
     private fun attach_download_icon(view: View) {
         // 该气泡已注入过则跳过（图标与对齐监听随首个绑定建立，数据更新时复用）
@@ -747,14 +767,24 @@ class HCommentAudio : BaseHook() {
         var hops = 0
         while (hop != null && hops < 8) {
             if (hop.javaClass.simpleName == "CommentRecyclerView") {
-                container = closerToBubble.parent as? ViewGroup ?: hop
+                // 必须挂到评论列表的父容器（评论面板外壳）。
+                // 不能是列表自身：RecyclerView 会把直接 addView 的图标当成
+                // 没有 ViewHolder 的子 View，下一次 dispatchLayout 在
+                // findMinMaxChildLayoutPositions 里空指针直接崩溃。
+                container = hop.parent as? ViewGroup
                 break
             }
             closerToBubble = hop
             hop = hop.parent as? ViewGroup
             hops++
         }
-        val host: ViewGroup = container ?: (view.parent as? ViewGroup) ?: return
+        // 兜底容器同样不能是 ConstraintLayout（ConstraintSet.clone 要求子 View 有 id）
+        // 或 RecyclerView（无 ViewHolder 子 View 会崩溃）。
+        // 找不到安全容器时放弃本次注入，后续绑定/扫描会再试。
+        val fallback = (view.parent as? ViewGroup)?.takeUnless {
+            isConstraintLayout(it) || isRecyclerView(it)
+        }
+        val host: ViewGroup = container ?: fallback ?: return
 
         val icon = VoiceDownloadIconView(view.context)
         val margin = VoiceDownloadIconView.ICON_MARGIN_DP.dip2px()

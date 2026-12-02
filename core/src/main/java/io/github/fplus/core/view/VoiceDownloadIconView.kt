@@ -48,6 +48,10 @@ class VoiceDownloadIconView(context: Context) : View(context) {
     init {
         // 供复用判断与事件拦截使用
         tag = viewTag
+        // 必须显式分配 id：宿主的评论单元格是 ConstraintLayout，
+        // ConstraintSet.clone 要求所有子 View 带 id，否则直接抛
+        // RuntimeException 崩溃评论区。即使注入容器随后变化也不会再触发。
+        id = generateViewId()
         // 扩大触摸热区：父容器会按下式 padding 计算最终占位
         val pad = dip2px(6f)
         setPadding(pad, pad, pad, pad)

@@ -62,8 +62,11 @@ class HookInit : XplerEntrance(), ApplicationHookStart {
         if (lp.processName != lp.packageName) return
 
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
-        // 双保险：4s 与 10s 各投一次，重复触发由 ensureInit 幂等吸收
-        for (delay in longArrayOf(4000L, 10000L)) {
+        // 尽早投递：Android 17 上模块入口可能在 MainActivity 首次 onResume 之后才到达，
+        // 初始化越晚，HMainActivity 越容易错过宿主的 onResume（分享链接下载失效）。
+        // 首个检查 300ms 即开始，ensureInit 内部会按宿主 ClassLoader 就绪情况重试；
+        // 后续几次投递作为兜底，重复触发由 ensureInit 幂等吸收。
+        for (delay in longArrayOf(300L, 1500L, 4000L, 10000L)) {
             val msg = android.os.Message.obtain(handler) {
                 runCatching {
                     val activityThread = XposedHelpers.findClass("android.app.ActivityThread", null)

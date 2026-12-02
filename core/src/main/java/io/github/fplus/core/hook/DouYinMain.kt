@@ -41,8 +41,12 @@ class DouYinMain private constructor(private val app: Application) {
         // 先后到达，保证 DouYinMain 只执行一次，避免重复 DexKit 搜索与重复 hook。
         private val initialized = java.util.concurrent.atomic.AtomicBoolean(false)
 
-        // 宿主类 hooks 延迟挂载的幂等保护（searchAfter 双保险投递）
-        private val search_after_installed = java.util.concurrent.atomic.AtomicBoolean(false)
+        // 宿主类 hooks 的已安装标记：多批次延迟挂载时避免重复注册，
+        // 同时允许构造失败（宿主类/DexKit 结果尚未就绪）的 Hook 在后续批次重试。
+        private val installed_host_hooks = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        // installHostHooks 批次计数（用于日志区分首轮与补挂轮次）
+        private val install_batch = java.util.concurrent.atomic.AtomicInteger(0)
 
         // 宿主 ClassLoader 就绪判定的候选类（任一可加载即视为就绪）。
         // attachBaseContext 阶段抖音的 DyMiraClassLoader 尚未挂载业务 dex（DexPathList 为空），
@@ -179,9 +183,10 @@ class DouYinMain private constructor(private val app: Application) {
                     val steps: List<Pair<String, () -> Unit>> = listOf(
                         "HPhoneWindow" to { HPhoneWindow() },
                         "HActivity" to { HActivity() },
-                        // HMainActivity 移至 installHostHooks 延迟挂载：它的 onCreate hook 承担
-                        // 「模块 App → 模块设置」跳转检测（startModuleSetting extra），
-                        // 启动早期挂载会被冲掉导致设置入口失效
+                        // 主界面必须尽早挂载：分享链接下载依赖 HMainActivity.onResume
+                        // 注册剪贴板监听；晚于宿主 onResume 时，功能要等下一次切后台/
+                        // 回前台才生效（表现为「正常重启抖音后下载失效」）。
+                        "HMainActivity" to { HMainActivity() },
                         "HDetailActivity" to { HDetailActivity() },
                         "HLandscapeFeedActivity" to { HLandscapeFeedActivity() },
                         "HLivePlayActivity" to { HLivePlayActivity() },
@@ -194,30 +199,25 @@ class DouYinMain private constructor(private val app: Application) {
                         "HGifEmojiDetailActivity" to { HGifEmojiDetailActivity() },
                         "HEmojiDetailDialog" to { HEmojiDetailDialog() },
                         "HDialog" to { HDialog() },
+                        // 长按菜单同样尽早挂载：长按下载/隐藏入口依赖它
+                        "HLongPressLayout" to { HLongPressLayout() },
                     )
                     for ((name, block) in steps) {
                         XplerLog.i("[DouYinMain] searchBefore: $name")
-                        runCatching(block).onFailure {
-                            XplerLog.e("[DouYinMain] searchBefore $name 失败: ${it.javaClass.name}: ${it.message}")
-                        }
+                        installHostHook(name) { block() }
                     }
                     XplerLog.i("[DouYinMain] searchBefore 全部完成")
                 },
                 searchAfter = {
-                    // 延迟挂载：抖音启动高峰期（SafeModeV4 / 字节码优化窗口）会在主线程
-                    // 做密集的类加载与编译，此阶段挂到宿主类上的 hook 可能被冲掉
-                    //（实测：启动即挂载时语音/长按等功能时灵时不灵，而 DexKit 全量搜索
-                    //  耗时的那一轮因挂载完成于启动稳定后而一直生效）。
-                    //  因此把宿主类 hooks 延迟到主线程稳定后用**异步消息**挂载
-                    // （异步消息不受启动期同步屏障阻塞）；双保险间隔投递，幂等只装一次。
+                    // DexKit 搜索结束后立即进入挂载窗口：首批 1 秒后挂载，保证
+                    // 分享下载/崩溃容错/评论语音等功能在启动数秒内可用。
+                    // 后续批次只补挂上一批构造失败的 Hook（宿主类或 DexKit 结果
+                    // 尚未就绪），已成功的由 installed_host_hooks 去重，不会重复注册。
+                    // 使用异步消息，避免被抖音启动期的同步屏障阻塞。
                     val hookHandler = android.os.Handler(android.os.Looper.getMainLooper())
-                    // 双保险间隔投递：实测挂载必须晚于抖音启动优化完成（约 40–55 秒），
-                    // 过早挂载会被冲掉；两张异步消息分别对齐稳定窗口，幂等只装一次。
-                    for (delay in longArrayOf(60000L, 75000L)) {
+                    for (delay in longArrayOf(1000L, 3000L, 8000L, 20000L, 45000L, 60000L)) {
                         val msg = android.os.Message.obtain(hookHandler) {
-                            if (search_after_installed.compareAndSet(false, true)) {
-                                installHostHooks()
-                            }
+                            installHostHooks()
                         }
                         msg.isAsynchronous = true
                         hookHandler.sendMessageDelayed(msg, delay)
@@ -225,19 +225,6 @@ class DouYinMain private constructor(private val app: Application) {
                 }
             )
             XplerLog.i("[DouYinMain] init-step 5/5: DexkitBuilder 完成")
-
-            // 评论区语音下载提前挂载（秒级可用）：
-            // 主链路（绑定解析换流 JSON 直链 + 气泡徽章注入 + 点击下载）不依赖
-            // Xposed hook——反射解析 + 视图注入，不会被启动优化窗口冲掉；
-            // 长按直下依赖 dispatchTouchEvent hook，若被冲掉，installHostHooks
-            // 的 60s 批次会重新安装（重复回调由 SaveAudioLogic 下载去重与
-            // 图标 tag 幂等兜住）。
-            runCatching {
-                XplerLog.i("[DouYinMain] 语音下载提前挂载")
-                HCommentAudio()
-            }.onFailure {
-                XplerLog.e("[DouYinMain] 语音下载提前挂载失败: ${it.javaClass.name}: ${it.message}")
-            }
 
         }.onFailure {
             XplerLog.e(it)
@@ -247,66 +234,76 @@ class DouYinMain private constructor(private val app: Application) {
     }
 
     /**
-     * 宿主类 hooks 统一注册（由 searchAfter 的延迟异步消息调用，幂等只执行一次）。
-     * 延迟挂载的原因见 searchAfter 内注释：避开抖音启动高峰期，
-     * 该窗口内挂到宿主类上的 hook 可能被字节码优化冲掉。
+     * 宿主类 hooks 统一注册（由 searchAfter 的多批次异步消息调用）。
+     *
+     * 首批在 DexKit 搜索结束后约 1 秒执行，保证功能在启动数秒内可用；
+     * 后续批次仅补挂构造失败的 Hook，已成功的通过 [installHostHook] 去重。
      */
     private fun installHostHooks() {
-        XplerLog.i("[DouYinMain] installHostHooks 开始挂载宿主类 hooks")
+        val batch = install_batch.incrementAndGet()
+        XplerLog.i("[DouYinMain] installHostHooks 批次#$batch 开始挂载宿主类 hooks")
         // 每个 Hook 独立兜底：抖音 41.x 的类持续迁移/删除（如 DetailActivity、VerticalViewPager
         // 在部分机型/版本不可见），单个 Hook 在构造阶段抛异常时不能中断后续功能的挂载，
         // 否则排在后面的入口（如评论区语音下载）会被整体跳过。
-        fun install(name: String, block: () -> Unit) {
-            runCatching(block).onFailure {
-                XplerLog.e("[DouYinMain] Hook 挂载失败: $name, ${it.javaClass.name}: ${it.message}")
-            }
-        }
+        // HMainActivity / HLongPressLayout 已在 searchBefore 早期挂载，这里不再重复注册。
 
-        install("HCrashTolerance") { HCrashTolerance() }
-        install("HMainActivity") { HMainActivity() }
-        install("HSideBarNestedScrollView") { HSideBarNestedScrollView() }
-        install("HCornerExtensionsPopupWindow") { HCornerExtensionsPopupWindow() }
-        install("HMainBottomTabView") { HMainBottomTabView() }
-        install("HMainBottomPhotoTab") { HMainBottomPhotoTab() }
-        install("HCommentListPageFragment") { HCommentListPageFragment() }
-        install("HCommentFeedFragment") { HCommentFeedFragment() }
+        installHostHook("HCrashTolerance") { HCrashTolerance() }
+        installHostHook("HSideBarNestedScrollView") { HSideBarNestedScrollView() }
+        installHostHook("HCornerExtensionsPopupWindow") { HCornerExtensionsPopupWindow() }
+        installHostHook("HMainBottomTabView") { HMainBottomTabView() }
+        installHostHook("HMainBottomPhotoTab") { HMainBottomPhotoTab() }
+        installHostHook("HCommentListPageFragment") { HCommentListPageFragment() }
+        installHostHook("HCommentFeedFragment") { HCommentFeedFragment() }
         // 评论区语音下载（依赖 commentCellAudioView / videoModel 定位结果）
-        install("HCommentAudio") { HCommentAudio() }
-        install("HConversationFragment") { HConversationFragment() }
-        install("HSeekBarSpeedModeBottomMask") { HSeekBarSpeedModeBottomMask() }
-        install("HLongPressLayout") { HLongPressLayout() }
-        install("HVideoViewHolder") { HVideoViewHolder() }
-        install("HFeedPlayerView") { HFeedPlayerView() }
-        install("HFeedAvatarPresenter") { HFeedAvatarPresenter() }
+        installHostHook("HCommentAudio") { HCommentAudio() }
+        installHostHook("HConversationFragment") { HConversationFragment() }
+        installHostHook("HSeekBarSpeedModeBottomMask") { HSeekBarSpeedModeBottomMask() }
+        installHostHook("HVideoViewHolder") { HVideoViewHolder() }
+        installHostHook("HFeedPlayerView") { HFeedPlayerView() }
+        installHostHook("HFeedAvatarPresenter") { HFeedAvatarPresenter() }
         // 底部渐变压暗层只由 HMainActivity 的布局监听在「直播页」上临时抹掉，
         // 不能全局 hook：普通视频页要靠它衬左下角文案，抹了会显得控件发虚。
         // 直播页把「讲解中」底栏上移一条 tab 高度，避免压在选项卡上
-        install("HLivePlayerView") { HLivePlayerView() }
-        install("HHomeTopTabTouch") { HHomeTopTabTouch() }
-        install("HAbstractFeedAdapter") { HAbstractFeedAdapter() }
-        install("HVerticalViewPager") { HVerticalViewPager() }
-        install("HDetailPageFragment") { HDetailPageFragment() }
-        install("HEmojiDetailDialogNew") { HEmojiDetailDialogNew() }
-        install("HEmojiPopupWindow") { HEmojiPopupWindow() }
-        install("HBottomCtrlBar") { HBottomCtrlBar() }
-        install("HMessage") { HMessage() }
-        install("HChatListRecyclerViewAdapter") { HChatListRecyclerViewAdapter() }
-        install("HChatListRecyclerViewAdapterNew") { HChatListRecyclerViewAdapterNew() }
-        install("HChatListRecalledHint") { HChatListRecalledHint() }
+        installHostHook("HLivePlayerView") { HLivePlayerView() }
+        installHostHook("HHomeTopTabTouch") { HHomeTopTabTouch() }
+        installHostHook("HAbstractFeedAdapter") { HAbstractFeedAdapter() }
+        installHostHook("HVerticalViewPager") { HVerticalViewPager() }
+        installHostHook("HDetailPageFragment") { HDetailPageFragment() }
+        installHostHook("HEmojiDetailDialogNew") { HEmojiDetailDialogNew() }
+        installHostHook("HEmojiPopupWindow") { HEmojiPopupWindow() }
+        installHostHook("HBottomCtrlBar") { HBottomCtrlBar() }
+        installHostHook("HMessage") { HMessage() }
+        installHostHook("HChatListRecyclerViewAdapter") { HChatListRecyclerViewAdapter() }
+        installHostHook("HChatListRecyclerViewAdapterNew") { HChatListRecyclerViewAdapterNew() }
+        installHostHook("HChatListRecalledHint") { HChatListRecalledHint() }
         // Feed list sanitizing (whole-table path only, depends on DexKit abstractFeedAdapterClazz)
-        install("HFeedAdFilter") { HFeedAdFilter() }
+        installHostHook("HFeedAdFilter") { HFeedAdFilter() }
         // Feed source filtering (runs inside the response callback, before the adapter)
-        install("HFeedSourceFilter") { HFeedSourceFilter() }
+        installHostHook("HFeedSourceFilter") { HFeedSourceFilter() }
         // 主 feed 数据流探针（诊断，默认关闭）
-        install("HFeedBindProbe") { HFeedBindProbe() }
+        installHostHook("HFeedBindProbe") { HFeedBindProbe() }
         // 运行时 View 树探针（诊断，默认关闭；用于定位 bottomCtrlBar 等静态无法收敛的控件）
-        install("HViewTreeDump") { HViewTreeDump() }
+        installHostHook("HViewTreeDump") { HViewTreeDump() }
         // 底 bar（相关搜索 / 上升热点）背景透明：挂 FeedCommonBottomBarPresenter 宿主
-        install("HBottomBarBackground") { HBottomBarBackground() }
+        installHostHook("HBottomBarBackground") { HBottomBarBackground() }
         // 地点等锚点卡片底色透明：直接拦 RoundedLinearLayout 的背景设置，避免先露底再变透明
-        install("HAnchorBackground") { HAnchorBackground() }
+        installHostHook("HAnchorBackground") { HAnchorBackground() }
         // 广告拦截：不依赖 DexKit 结果，放最后执行
-        install("HAdBlock") { HAdBlock() }
+        installHostHook("HAdBlock") { HAdBlock() }
+    }
+
+    /**
+     * 宿主类 Hook 的单次安装保护。
+     *
+     * - 已成功安装的 Hook 直接跳过，避免多批次挂载产生双份回调；
+     * - 构造失败（宿主类或 DexKit 结果尚未就绪）时移除标记，由后续批次自动重试。
+     */
+    private fun installHostHook(name: String, block: () -> Unit) {
+        if (!installed_host_hooks.add(name)) return
+        runCatching(block).onFailure {
+            installed_host_hooks.remove(name)
+            XplerLog.e("[DouYinMain] Hook 挂载失败: $name, ${it.javaClass.name}: ${it.message}")
+        }
     }
 
     /**
