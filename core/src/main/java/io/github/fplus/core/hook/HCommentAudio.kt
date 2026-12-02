@@ -89,6 +89,9 @@ class HCommentAudio : BaseHook() {
     /** 语音气泡 → vid（WeakHashMap：View 被回收后映射自动消失） */
     private val audioVids = WeakHashMap<View, String>()
 
+    /** 语音气泡 → 下载徽章（每气泡独立图标；外壳容器内多图标共存） */
+    private val icon_by_bubble = WeakHashMap<View, VoiceDownloadIconView>()
+
     /** 长按手势的 DOWN 记录 */
     private class DownInfo(val time: Long, val x: Float, val y: Float)
     private val downInfos = WeakHashMap<View, DownInfo>()
@@ -300,36 +303,204 @@ class HCommentAudio : BaseHook() {
     }
 
     /** 在窗口 decor 上锚定补扫监听（幂等：同一 decor 只挂一次） */
-    private fun arm_bubble_sweep(decor: View) {
-        if (!swept_decors.add(decor)) return
+    private fun arm_bubble_sweep(decor: View): Boolean {
+        if (!swept_decors.add(decor)) return false
         decor.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             val now = android.os.SystemClock.elapsedRealtime()
             if (now - last_sweep_at < 300) return@addOnLayoutChangeListener
             last_sweep_at = now
             sweep_bare_bubbles(decor)
         }
+        return true
     }
 
     /** 遍历窗口视图树，给「没有下载徽章」的语音气泡补齐绑定与图标 */
     private fun sweep_bare_bubbles(root: View) {
         runCatching {
-            if (root.javaClass.name == AUDIO_CLASS_NAME &&
-                root.findViewWithTag<VoiceDownloadIconView>(VoiceDownloadIconView.viewTag) == null
-            ) {
-                val audio = find_comment_audio(root)
-                val vid = audioVids[root] ?: audio?.let { read_vid(it) }
-                if (vid != null) {
-                    audioVids[root] = vid
-                    if (audio != null) cache_struct_url(vid, audio)
-                    attach_download_icon(root)
-                }
-            }
+            try_attach_bare_bubble(root)
             if (root is ViewGroup) {
                 for (index in 0 until root.childCount) {
                     sweep_bare_bubbles(root.getChildAt(index))
                 }
             }
         }
+    }
+
+    /**
+     * 补齐单个裸气泡的 vid 与徽章。
+     *
+     * vid 三级来源：bind hook 已记录 → 视图对象图 BFS → 评论模型的
+     * `commentAudio` 直取字段（41.x 的 Comment 直接持有语音结构体，
+     * 部分回复单元格外层字段树 BFS 不可达，但 Comment 必达）。
+     * 全部失败时安排延迟重试：宿主可能尚未把数据绑到该单元格。
+     */
+    private fun try_attach_bare_bubble(root: View): Boolean {
+        if (root.javaClass.name != AUDIO_CLASS_NAME) return false
+        if (root.findViewWithTag<VoiceDownloadIconView>(VoiceDownloadIconView.viewTag) != null) return true
+
+        val audio = find_comment_audio(root)
+        val vid = audioVids[root]
+            ?: audio?.let { read_vid(it) }
+            ?: find_struct_via_comment_ancestors(root)?.let { read_vid(it) }
+
+        if (vid == null) {
+            schedule_bare_bubble_retry(root)
+            return false
+        }
+        audioVids[root] = vid
+        if (audio != null) cache_struct_url(vid, audio)
+        attach_download_icon(root)
+        return true
+    }
+
+    /** 同一气泡最多重试 3 次（1.5s/3s/4.5s 递增间隔），覆盖宿主延迟填数 */
+    private val sweep_retries = java.util.WeakHashMap<View, Int>()
+
+    private fun schedule_bare_bubble_retry(view: View) {
+        if (view.findViewWithTag<VoiceDownloadIconView>(VoiceDownloadIconView.viewTag) != null) return
+        val count = sweep_retries[view] ?: 0
+        if (count >= 5) return
+        sweep_retries[view] = count + 1
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            runCatching {
+                if (view.isAttachedToWindow) {
+                    if (!try_attach_bare_bubble(view)) {
+                        // 仍失败：再走一轮窗口扫描（Comment 兜底 + 重试调度）
+                        sweep_bare_bubbles(view.rootView)
+                    }
+                }
+            }
+        }, 1500L * (count + 1))
+    }
+
+    /** BFS 查找评论模型（`Comment`，含 user 与 commentAudio 直取字段） */
+    private fun find_comment_audio_model(root: Any): Any? {
+        return find_by_exact_class(root, COMMENT_MODEL_NAME)
+    }
+
+    /** BFS 收集全部命中类名的对象（上限 [cap]，防大对象图拖垮） */
+    private fun find_all_by_exact_class(root: Any, className: String, out: MutableList<Any>, cap: Int) {
+        val queue = ArrayDeque<Any>()
+        val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+        queue.addLast(root)
+        var round = 0
+        while (queue.isNotEmpty() && round < 9 && out.size < cap) {
+            repeat(queue.size) {
+                val obj = queue.removeFirst()
+                if (!seen.add(obj)) return@repeat
+                if (obj.javaClass.name == className && out.size < cap) out.add(obj)
+                val values: List<Any?> = when (obj) {
+                    is Map<*, *> -> obj.values.take(32)
+                    is Collection<*> -> obj.take(32)
+                    else -> obj.javaClass.declaredFields
+                        .take(64)
+                        .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                        .mapNotNull { field ->
+                            runCatching {
+                                field.isAccessible = true
+                                field.get(obj)
+                            }.getOrNull()
+                        }
+                }
+                for (value in values) {
+                    if (value == null) continue
+                    val isLeaf = value is String || value is Number || value is Boolean ||
+                        value is View || value is android.content.Context
+                    if (!isLeaf && seen.size < 512) queue.addLast(value)
+                }
+            }
+            round++
+        }
+    }
+
+    /**
+     * 沿气泡的父容器链向上找评论单元格，再取其 `Comment.commentAudio` 直取字段。
+     *
+     * 气泡自身字段树 BFS 不可达结构体时（部分回复单元格外层不暴露数据源），
+     * 这条路径是确定性的：评论模型必达，且 `commentAudio` 是未混淆的直取字段。
+     */
+    private fun find_struct_via_comment_ancestors(root: View): Any? {
+        var hop = root.parent as? ViewGroup
+        var closerToBubble: View? = null
+        var hopCount = 0
+        while (hop != null && hopCount < 7) {
+            val ancestor: ViewGroup = hop
+
+            // —— 结构化路径：评论列表是 RecyclerView，单元格数据在 Adapter/ViewHolder 上
+            //    （视图字段树不持有）。气泡所属 cell = RecyclerView 的直接子 View。
+            if (ancestor.javaClass.simpleName == "CommentRecyclerView" && closerToBubble != null) {
+                val struct = struct_from_recycler_child(ancestor, closerToBubble)
+                if (struct != null) return struct
+            }
+
+            val comment = runCatching { find_by_exact_class(ancestor, COMMENT_MODEL_NAME) }.getOrNull()
+            if (comment != null) {
+                val struct = runCatching {
+                    comment.javaClass.declaredFields
+                        .filter { it.type.name == AUDIO_STRUCT_NAME }
+                        .mapNotNull { field ->
+                            runCatching {
+                                field.isAccessible = true
+                                field.get(comment)
+                            }.getOrNull()
+                        }
+                        .firstOrNull()
+                }.getOrNull()
+                if (struct != null) return struct
+            }
+            closerToBubble = ancestor
+            hop = ancestor.parent as? ViewGroup
+            hopCount++
+        }
+        return null
+    }
+
+    /**
+     * RecyclerView 路径：cell → ViewHolder → getItem()（Adapter 绑定的评论模型）
+     * → `commentAudio` 直取字段 → 语音结构体。
+     */
+    private fun struct_from_recycler_child(recycler: ViewGroup, cell: View): Any? {
+        return runCatching {
+            val getChildViewHolder = runCatching {
+                var c: Class<*>? = recycler.javaClass
+                var method: java.lang.reflect.Method? = null
+                while (c != null && method == null) {
+                    method = c.declaredMethods.firstOrNull { it.name == "getChildViewHolder" }
+                    c = c.superclass
+                }
+                method
+            }.getOrNull() ?: return null
+            getChildViewHolder.isAccessible = true
+            val holder = getChildViewHolder.invoke(recycler, cell) ?: return null
+            // ViewHolder.getItem() 返回 Adapter 绑定的数据模型
+            val item = holder.javaClass.methods
+                .firstOrNull { it.name == "getItem" && it.parameterTypes.isEmpty() }
+                ?.invoke(holder)
+                ?: return null
+            // 评论模型（自身或字段）→ commentAudio
+            val candidates = buildList {
+                add(item)
+                item.javaClass.declaredFields
+                    .filter { !java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type != String::class.java }
+                    .forEach { f ->
+                        runCatching {
+                            f.isAccessible = true
+                            f.get(item)?.let { add(it) }
+                        }
+                    }
+            }
+            candidates.firstOrNull { it.javaClass.name == COMMENT_MODEL_NAME }?.let { comment ->
+                comment.javaClass.declaredFields
+                    .filter { it.type.name == AUDIO_STRUCT_NAME }
+                    .mapNotNull { field ->
+                        runCatching {
+                            field.isAccessible = true
+                            field.get(comment)
+                        }.getOrNull()
+                    }
+                    .firstOrNull()
+            }
+        }.getOrNull()
     }
 
     // ---------------------------------------------------------------- //
@@ -444,39 +615,57 @@ class HCommentAudio : BaseHook() {
     }
 
 
-    /** 长按判定：DOWN 记录，UP 时按系统长按阈值 + 触摸位移过滤滚动/进度拖动；命中后消费事件，避免原生长按菜单同时弹出 */
-    private fun handle_touch(params: MethodParam, view: View, motion: MotionEvent) {
+    /**
+     * 语音气泡触摸逻辑（41.3.0 dispatchTouchEvent hook 与 41.4.0 OnTouchListener
+     * 两条接入路径共用）；返回 true 表示本次触摸已被消费（长按已触发下载）。
+     *
+     * DOWN 记录，UP 时按系统长按阈值 + 触摸位移过滤滚动/进度拖动；命中后消费
+     * 事件，避免原生长按菜单同时弹出；轻点（非长按）记录点播 vid 供直链归属。
+     */
+    private fun handle_voice_touch(view: View, motion: MotionEvent): Boolean {
         when (motion.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downInfos[view] = DownInfo(System.currentTimeMillis(), motion.rawX, motion.rawY)
             }
             MotionEvent.ACTION_UP -> {
-                val down = downInfos.remove(view) ?: return
+                val down = downInfos.remove(view) ?: return false
                 val elapsed = System.currentTimeMillis() - down.time
                 val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
                 val dx = Math.abs(motion.rawX - down.x)
                 val dy = Math.abs(motion.rawY - down.y)
                 if (elapsed < LONG_PRESS_TIME || dx > slop || dy > slop) {
-                    // 轻点 = 原生播放：记下 vid，20s 内媒体层拿到的直链归它
+                    // 轻点 = 原生播放：记下 vid，点播窗口内的直链/缓存归属它
                     if (elapsed < LONG_PRESS_TIME && dx <= slop && dy <= slop) {
                         AudioUrlCache.markPlayRequest(audioVids[view])
-
                     }
-                    return
+                    return false
                 }
 
                 val vid = audioVids[view]
                 if (vid == null) {
                     // 数据未就绪（如刚复用的气泡），放行原生行为
-                    return
+                    return false
                 }
-                KLogCat.tagI(TAG, "长按下载触发 vid=$vid")
                 XplerLog.i("[HCommentAudio] 长按下载触发 vid=$vid")
                 start_download(view, vid)
-                // 消费本次分发：下载是长按手势的专属响应，原生长按菜单不再弹出
-                params.setResult(true)
+                return true
             }
             MotionEvent.ACTION_CANCEL -> downInfos.remove(view)
+        }
+        return false
+    }
+
+    /** dispatchTouchEvent hook 入口（41.3.0 等覆写了该方法的版本） */
+    private fun handle_touch(params: MethodParam, view: View, motion: MotionEvent) {
+        when (motion.actionMasked) {
+            MotionEvent.ACTION_DOWN -> handle_voice_touch(view, motion)
+            MotionEvent.ACTION_UP -> {
+                if (handle_voice_touch(view, motion)) {
+                    // 消费本次分发：下载是长按手势的专属响应，原生长按菜单不再弹出
+                    params.setResult(true)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> handle_voice_touch(view, motion)
         }
     }
 
@@ -545,61 +734,57 @@ class HCommentAudio : BaseHook() {
 
     /** 在语音气泡（FrameLayout 容器）右缘注入下载图标徽章 */
     private fun attach_download_icon(view: View) {
-        if (view !is android.widget.FrameLayout) return
-        // 图标只注入一次；View 复用换数据时 tag 已存在则跳过
-        if (view.findViewWithTag<VoiceDownloadIconView>(VoiceDownloadIconView.viewTag) != null) return
+        // 该气泡已注入过则跳过（图标与对齐监听随首个绑定建立，数据更新时复用）
+        if (icon_by_bubble[view] != null) return
 
-        // 挂在外层 FrameLayout 而非气泡 LinearLayout：宿主在播放/宽度变化时会
-        // 重建气泡内容（清空 LinearLayout 子 View），外层不受影响，图标得以常驻。
-        // 点击热区独立，不干扰原生播放手势。
-        val icon = VoiceDownloadIconView(view.context)
-        val margin = VoiceDownloadIconView.ICON_MARGIN_DP.dip2px()
-
-        // 41.4.0 的音频容器宽度止于时长文本，图标用 Gravity.END 会压到时长；
-        // 目标位置是「气泡右缘之外的空白区」——超出容器边界的部分默认被宿主
-        // 裁剪，因此放开本容器与上层的 clipChildren，再用 translationX/Y 精确落位。
-        view.clipChildren = false
-        val screenWidth = view.resources.displayMetrics.widthPixels
-        var parent = view.parent
+        // 落位容器：评论列表（CommentRecyclerView）的父容器——评论面板外壳。
+        // 不能挂进列表单元格（ConstraintLayout）：宿主的差分刷新会持续移除
+        // 「陌生子 View」，注入的图标会被反复删除（时有时无的机制根源）。
+        // 外壳容器不参与列表差分，每个语音气泡的图标稳定驻留且可命中点击。
+        var container: ViewGroup? = null
+        var hop = view.parent as? ViewGroup
+        var closerToBubble: View = view
         var hops = 0
-        while (parent is ViewGroup && hops < 6) {
-            parent.clipChildren = false
-            // 已到接近全宽的容器（图标目标位置必在其范围内）即可停止
-            if (parent.width >= screenWidth * 0.9f) break
-            parent = parent.parent
+        while (hop != null && hops < 8) {
+            if (hop.javaClass.simpleName == "CommentRecyclerView") {
+                container = closerToBubble.parent as? ViewGroup ?: hop
+                break
+            }
+            closerToBubble = hop
+            hop = hop.parent as? ViewGroup
             hops++
         }
+        val host: ViewGroup = container ?: (view.parent as? ViewGroup) ?: return
 
-        // 布局监听：把图标对齐到第一个子 LinearLayout（气泡行）右缘之后。
-        //  - 垂直：图标中心 = 气泡行中心（translationY = 气泡行中心 - 容器中心）
-        //  - 水平：图标左缘 = 气泡行右缘 + 间距（END 锚点的默认左缘做补偿）
-        // 气泡行缺失（结构变化）时不偏移，退回容器右缘居中的兜底位置。
-        val align: () -> Unit = {
+        val icon = VoiceDownloadIconView(view.context)
+        val margin = VoiceDownloadIconView.ICON_MARGIN_DP.dip2px()
+        runCatching {
+            host.addView(icon)
+        }.onFailure {
+            XplerLog.i("[HCommentAudio] 图标注入失败: ${it.message}")
+            return
+        }
+        icon_by_bubble[view] = icon
+
+        // 对齐：图标左缘 = 气泡行右缘 + 间距；垂直中心 = 气泡行中心。
+        // 用窗口坐标差值换算 icon.x/y（外壳坐标系），气泡行布局变化
+        //（播放/换数据）与图标自身测量完成时都会重新对齐。
+        val align = {
             runCatching {
-                val bubbleRow = (0 until view.childCount)
-                    .map { view.getChildAt(it) }
-                    .filterIsInstance<android.widget.LinearLayout>()
-                    .firstOrNull()
-                // 图标/容器尚未完成测量时跳过本轮，保持上次位置；不要重置回 0，
-                // 否则徽章会闪回气泡内部压住时长
-                if (bubbleRow != null && view.width > 0 && icon.width > 0) {
-                    icon.translationY = (bubbleRow.top + bubbleRow.height / 2f) - view.height / 2f
-                    val targetLeft = bubbleRow.width + margin
-                    val defaultLeft = view.width - margin - icon.width
-                    icon.translationX = (targetLeft - defaultLeft).toFloat()
-                } else if (bubbleRow == null) {
-                    icon.translationY = 0f
-                    icon.translationX = 0f
-                }
+                val bubbleRow = bubbleRow(view) ?: return@runCatching
+                if (bubbleRow.width <= 0 || icon.height <= 0) return@runCatching
+                val rowLoc = IntArray(2)
+                bubbleRow.getLocationInWindow(rowLoc)
+                val hostLoc = IntArray(2)
+                host.getLocationInWindow(hostLoc)
+                icon.x = (rowLoc[0] + bubbleRow.width + margin - hostLoc[0]).toFloat()
+                icon.y = (rowLoc[1] + bubbleRow.height / 2f - icon.height / 2f - hostLoc[1]).toFloat()
             }
         }
-        val containerListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
-        val iconListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            // 图标自身完成测量后再补一次对齐（容器布局可能早于图标测量）
-            view.post { align() }
-        }
-        view.addOnLayoutChangeListener(containerListener)
-        icon.addOnLayoutChangeListener(iconListener)
+        val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> align() }
+        view.addOnLayoutChangeListener(listener)
+        icon.addOnLayoutChangeListener(listener)
+        bubbleRow(view)?.addOnLayoutChangeListener(listener)
         view.post { align() }
 
         icon.setOnClickListener {
@@ -607,8 +792,33 @@ class HCommentAudio : BaseHook() {
             XplerLog.i("[HCommentAudio] 图标点击下载 vid=$vid")
             start_download(view, vid)
         }
+
+        // 长按直接下载的第二条接入路径：41.4.0 的 CommentCellAudioView 未覆写
+        // dispatchTouchEvent，触摸 hook 不触发；以 OnTouchListener 链式接入
+        //（保留宿主原监听），长按气泡本体即可下载。
+        runCatching {
+            val getListener = View::class.java.getDeclaredMethod("getOnTouchListener")
+                .apply { isAccessible = true }
+            val hostListener = getListener.invoke(view) as? View.OnTouchListener
+            view.setOnTouchListener { v, event ->
+                val consumed = runCatching { handle_voice_touch(view, event) }.getOrDefault(false)
+                val upstream = runCatching { hostListener?.onTouch(v, event) }.getOrDefault(false) == true
+                consumed || upstream
+            }
+        }.onFailure {
+            XplerLog.i("[HCommentAudio] OnTouchListener 接入失败（长按直下降级）: ${it.message}")
+        }
         KLogCat.tagI(TAG, "下载图标已注入")
         XplerLog.i("[HCommentAudio] 下载图标已注入")
+    }
+
+    /** 音频容器里承载气泡行的 LinearLayout（播放键 + 波形 + 时长） */
+    private fun bubbleRow(view: View): android.widget.LinearLayout? {
+        val group = view as? ViewGroup ?: return null
+        return (0 until group.childCount)
+            .map { group.getChildAt(it) }
+            .filterIsInstance<android.widget.LinearLayout>()
+            .firstOrNull()
     }
 
     private fun find_first_by_type_suffix(root: Any, suffix: String): Any? {
@@ -653,7 +863,7 @@ class HCommentAudio : BaseHook() {
         val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
         queue.addLast(root)
         var round = 0
-        while (queue.isNotEmpty() && round < 5) {
+        while (queue.isNotEmpty() && round < 9) {
             repeat(queue.size) {
                 val obj = queue.removeFirst()
                 if (!seen.add(obj)) return@repeat
@@ -678,7 +888,7 @@ class HCommentAudio : BaseHook() {
                     if (value.javaClass.name == className) return value
                     val isLeaf = value is String || value is Number || value is Boolean ||
                         value is View || value is android.content.Context
-                    if (!isLeaf && seen.size < 256) queue.addLast(value)
+                    if (!isLeaf && seen.size < 512) queue.addLast(value)
                 }
             }
             round++
@@ -690,8 +900,34 @@ class HCommentAudio : BaseHook() {
      * 解析语音评论的发出者昵称：从气泡/抽屉条目出发下钻对象图找到评论模型，
      * 取其 user 字段（`profile.model.User`，未混淆）的 nickname，退回 uniqueId / shortId。
      */
-    private fun resolve_author_nickname(root: Any): String? {
-        val comment = find_by_exact_class(root, COMMENT_MODEL_NAME) ?: return null
+    private fun resolve_author_nickname(root: Any, targetVid: String? = null): String? {
+        // 收集可达的全部评论实例；指定 vid 时按 commentAudio.vid 精确匹配——
+        // 面板里第一个可达的 Comment 可能是其它评论（如置顶/相邻评论），
+        // 直接取首个会把文件名归到错误作者
+        val comment = runCatching {
+            val found = mutableListOf<Any>()
+            find_all_by_exact_class(root, COMMENT_MODEL_NAME, found, cap = 24)
+            if (targetVid == null) {
+                found.firstOrNull()
+            } else {
+                // 严格归属：只认 commentAudio.vid 与目标一致的评论；
+                // 匹配不上宁可返回 null（文件名退回纯时间戳），
+                // 也绝不把别人的昵称张冠李戴
+                found.firstOrNull { candidate ->
+                    runCatching {
+                        candidate.javaClass.declaredFields
+                            .filter { it.type.name == AUDIO_STRUCT_NAME }
+                            .mapNotNull { field ->
+                                runCatching {
+                                    field.isAccessible = true
+                                    field.get(candidate)
+                                }.getOrNull()
+                            }
+                            .firstOrNull()
+                    }.getOrNull()?.let { audio -> read_vid(audio) } == targetVid
+                }
+            }
+        }.getOrNull() ?: return null
         val user = runCatching {
             comment.javaClass.declaredFields
                 .filter { it.type.name.endsWith("profile.model.User") }
@@ -729,8 +965,8 @@ class HCommentAudio : BaseHook() {
     }
 
     /** 构建保存文件名：`昵称_voice_<时间戳>`，昵称缺失时退回 `voice_<时间戳>` */
-    private fun build_voice_filename(view: View, authorHint: String?): String {
-        val nickname = (authorHint ?: resolve_author_nickname(view))
+    private fun build_voice_filename(view: View, vid: String, authorHint: String?): String {
+        val nickname = (authorHint ?: resolve_author_nickname(view, vid))
             ?.pureFileName
             ?.trim()
             ?.take(24)
@@ -749,12 +985,12 @@ class HCommentAudio : BaseHook() {
             // 详情页启动后多轮锚定补扫：徽章与点击下载不依赖 Xposed hook
             // （反射解析 + 视图注入），即使早期 hook 被启动优化窗口冲掉，
             // 该路径仍能秒级提供「气泡右缘徽章 + 点击下载」。
-            for (delay in longArrayOf(2000L, 6000L)) {
+            for (delay in longArrayOf(2000L, 6000L, 12000L, 20000L, 30000L)) {
                 handler.postDelayed({
                     runCatching {
-                        find_resumed_detail_activity()?.window?.decorView?.let { decor ->
-                            arm_bubble_sweep(decor)
-                            sweep_bare_bubbles(decor)
+                        val act = find_resumed_detail_activity()
+                        act?.window?.decorView?.let { decor ->
+                            val armed = arm_bubble_sweep(decor)
                         }
                     }.onFailure { XplerLog.e(it) }
                 }, delay)
@@ -778,7 +1014,6 @@ class HCommentAudio : BaseHook() {
 
     /** 触发保存：无缓存地址时短暂等待换流结果，仍未命中则引导先播放一次 */
     private fun start_download(view: View, vid: String, authorHint: String? = null) {
-
         // 三层解析：直链 → 已记录的本地缓存文件 → 引擎当前播放文件
         val url = AudioUrlCache.getUrl(vid)
         if (url != null) {
@@ -873,6 +1108,6 @@ class HCommentAudio : BaseHook() {
         XplerLog.i("[HCommentAudio] 开始保存 vid=$vid")
         // 保存路径与视频/图片/音乐一致：`Download/Freedom/audio`，
         // 文件名 `昵称_voice_<时间戳>`（昵称解析失败时退回 voice_<时间戳>）
-        SaveAudioLogic(this, view.context, url, build_voice_filename(view, authorHint))
+        SaveAudioLogic(this, view.context, url, build_voice_filename(view, vid, authorHint))
     }
 }
