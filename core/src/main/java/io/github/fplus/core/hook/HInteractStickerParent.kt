@@ -3,7 +3,7 @@ package io.github.fplus.core.hook
 import com.freegang.extension.postRunning
 import com.freegang.extension.removeInParent
 import com.ss.android.ugc.aweme.sticker.infoSticker.interact.consume.view.InteractStickerParent
-import de.robv.android.xposed.XC_MethodHook
+import io.github.xpler.xapi.XC_MethodHook
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.xpler.core.XplerLog

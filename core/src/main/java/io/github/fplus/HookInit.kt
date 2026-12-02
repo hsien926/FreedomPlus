@@ -4,10 +4,10 @@ package io.github.fplus
 import android.app.Activity
 import android.app.Application
 import android.os.Bundle
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XposedBridge
+import io.github.xpler.xapi.XposedHelpers
+import io.github.xpler.xapi.XC_LoadPackage
 import io.github.fplus.core.hook.DouYinMain
 import io.github.fplus.core.hook.HPowerKeeperHighRefreshRate
 import io.github.fplus.core.helper.HighRefreshSyncPolicy

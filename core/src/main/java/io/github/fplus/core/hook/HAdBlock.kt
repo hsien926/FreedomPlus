@@ -2,8 +2,8 @@ package io.github.fplus.core.hook
 
 import com.freegang.ktutils.app.KAppUtils
 import com.freegang.ktutils.log.KLogCat
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XposedBridge
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.xpler.core.entity.EmptyHook

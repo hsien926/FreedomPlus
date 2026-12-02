@@ -1,6 +1,6 @@
 package io.github.xpler.core.callback
 
-import de.robv.android.xposed.XC_MethodHook
+import io.github.xpler.xapi.XC_MethodHook
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.proxy.MethodParam
 import io.github.xpler.core.proxy.MethodUnhook

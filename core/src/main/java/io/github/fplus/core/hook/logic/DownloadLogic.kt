@@ -17,7 +17,7 @@ import com.freegang.ktutils.net.KHttpUtils
 import com.freegang.ktutils.text.KTextUtils
 import com.ss.android.ugc.aweme.feed.model.Aweme
 import com.ss.ugc.aweme.ImageUrlStruct
-import de.robv.android.xposed.XposedBridge
+import io.github.xpler.xapi.XposedBridge
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.CommentMediaResolver

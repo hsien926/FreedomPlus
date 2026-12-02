@@ -17,7 +17,7 @@ interface MethodHook {
 
     /**
      * [onBefore]会在某个Hook方法执行之前被调用，
-     * 等价于[de.robv.android.xposed.XC_MethodHook.beforeHookedMethod]方法。
+     * 等价于[io.github.xpler.xapi.XC_MethodHook.beforeHookedMethod]方法。
      *
      * @param block hook代码块, 可在内部书写hook逻辑
      */
@@ -25,7 +25,7 @@ interface MethodHook {
 
     /**
      * [onAfter]会在某个Hook方法执行之后被调用，
-     * 等价于[de.robv.android.xposed.XC_MethodHook.afterHookedMethod]方法。
+     * 等价于[io.github.xpler.xapi.XC_MethodHook.afterHookedMethod]方法。
      *
      * @param block hook代码块, 可在内部书写hook逻辑
      */
@@ -33,7 +33,7 @@ interface MethodHook {
 
     /**
      * 该方法会直接 替换 某个Hook方法, 一旦[onReplace]被显示调用, [onBefore]和[onAfter]将不会被响应，
-     * 等价于[de.robv.android.xposed.XC_MethodReplacement.replaceHookedMethod]方法。
+     * 等价于[io.github.xpler.xapi.XC_MethodReplacement.replaceHookedMethod]方法。
      *
      * @param block hook代码块, 可在内部书写hook逻辑
      */

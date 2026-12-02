@@ -16,8 +16,8 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import androidx.annotation.RequiresApi
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XposedBridge
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.HighRefreshRatePolicy
 import io.github.fplus.core.helper.RefreshMode

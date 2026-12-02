@@ -30,9 +30,9 @@ android {
 }
 
 dependencies {
-    // 原先指向 xpler/libs/api-82.jar，该 jar 已在 493b567 中删除；
-    // 改为与 :core 一致的 Maven 坐标 de.robv.android.xposed:api:82，避免仓库缺文件时构建失败。
-    compileOnly(libs.xposed.api)
+    // 迁移到 libxposed 现代 API：io.github.libxposed:api:102.0.0（Maven Central）。
+    // 仍然 compileOnly，API 由框架在运行期提供，不打进 APK。
+    compileOnly(libs.libxposed.api)
     implementation("androidx.core:core-ktx:1.1.0")
     implementation("androidx.appcompat:appcompat:1.1.0")
 }

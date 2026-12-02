@@ -11,7 +11,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import com.freegang.extension.dip2px
 import com.freegang.ktutils.log.KLogCat
-import de.robv.android.xposed.XposedHelpers
+import io.github.xpler.xapi.XposedHelpers
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AudioUrlCache
@@ -110,7 +110,7 @@ class HCommentAudio : BaseHook() {
         val audioClazz = DexkitBuilder.commentCellAudioViewClazz
         // 启动诊断日志：Android 17 等新环境下 HookEntity 会对 NoneHook 静默跳过 onInit，
         // 没有这条日志很难区分「开关关闭」与「类定位失败」。
-        de.robv.android.xposed.XposedBridge.log(
+        io.github.xpler.xapi.XposedBridge.log(
             "[HCommentAudio] setTargetClass enabled=$enabled, audioClazz=${audioClazz?.name}",
         )
         if (!enabled) return NoneHook::class.java
@@ -366,7 +366,7 @@ class HCommentAudio : BaseHook() {
                 io.github.xpler.core.methodHook(target) {
                     onAfter {
                         hookBlockRunning(this) {
-                            de.robv.android.xposed.XposedBridge.log("[HCommentAudio] 抽屉 onStart 回调触发")
+                            io.github.xpler.xapi.XposedBridge.log("[HCommentAudio] 抽屉 onStart 回调触发")
                             val fragment = thisObject as? androidx.fragment.app.Fragment ?: return@hookBlockRunning
                             val dialog = (thisObject as? androidx.fragment.app.DialogFragment)?.dialog
                                 ?: return@hookBlockRunning

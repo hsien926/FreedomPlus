@@ -9,7 +9,7 @@ import com.freegang.extension.firstOrNull
 import com.freegang.extension.idName
 import com.ss.android.ugc.aweme.comment.ui.GifEmojiDetailActivity
 import com.ss.android.ugc.aweme.emoji.model.Emoji
-import de.robv.android.xposed.XC_MethodHook
+import io.github.xpler.xapi.XC_MethodHook
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.hook.logic.SaveEmojiLogic

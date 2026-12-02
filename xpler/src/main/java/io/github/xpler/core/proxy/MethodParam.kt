@@ -1,6 +1,6 @@
 package io.github.xpler.core.proxy
 
-import de.robv.android.xposed.XC_MethodHook
+import io.github.xpler.xapi.XC_MethodHook
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.reflect.Member

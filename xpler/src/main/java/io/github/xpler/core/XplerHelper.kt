@@ -1,7 +1,7 @@
 package io.github.xpler.core
 
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
+import io.github.xpler.xapi.XposedBridge
+import io.github.xpler.xapi.XposedHelpers
 import io.github.xpler.core.hook.ConstructorHookImpl
 import io.github.xpler.core.hook.MethodHookImpl
 import io.github.xpler.core.proxy.LoadParam
