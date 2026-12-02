@@ -15,6 +15,7 @@ import androidx.annotation.RequiresApi
 import com.freegang.extension.classLoader
 import io.github.fplus.plugin.base.IPluginActivity
 import io.github.fplus.plugin.injectRes
+import io.github.xpler.core.XplerLog
 import io.github.xpler.loader.moduleClassloader
 import java.lang.reflect.Method
 
@@ -25,6 +26,41 @@ class PluginInstrumentation(
 ) : Instrumentation() {
     companion object {
         const val PLUGIN_PROXY_ACTIVITY = "xpler_plugin"
+
+        /**
+         * 最近一次「已改写为 stub」的模块 Activity 类名。
+         *
+         * 兜底用途：改写发生在 execStartActivity，而真正的实例化在 newActivity。
+         * 两者之间 Intent 可能被宿主/AMS 重新构造而丢掉自定义 extra（此时用户会看到
+         * stub 对应的宿主页面，例如「抖音的关于页」）。这里保留一次记录，
+         * newActivity 拿不到 extra 时按它兜底，保证设置页不会退化成 stub。
+         */
+        @Volatile
+        private var pending_plugin_activity: String? = null
+
+        /**
+         * 从 Intent 中解析并实例化模块 Activity。
+         *
+         * 优先用 extra；拿不到时用 [pending_plugin_activity] 兜底
+         * （Intent 可能被宿主/AMS 重建而丢掉自定义 extra）。
+         */
+        internal fun resolvePluginActivity(intent: Intent?): Activity? {
+            val fromExtra = intent?.getStringExtra(PLUGIN_PROXY_ACTIVITY).orEmpty()
+            val fallback = if (fromExtra.isEmpty()) pending_plugin_activity else null
+            val pluginName = fromExtra.ifEmpty { fallback.orEmpty() }
+            if (pluginName.isEmpty()) return null
+
+            if (fallback != null) {
+                pending_plugin_activity = null
+                XplerLog.e("plugin: newActivity 缺少代理标记，已按 pending 兜底 -> $fallback")
+            }
+            return runCatching {
+                val loader = moduleClassloader ?: PluginInstrumentation::class.java.classLoader
+                loader.loadClass(pluginName).newInstance() as Activity
+            }.onFailure {
+                XplerLog.e("plugin: 实例化 $pluginName 失败：${it.javaClass.name}: ${it.message}")
+            }.getOrNull()
+        }
     }
 
     override fun newApplication(cl: ClassLoader?, className: String?, context: Context?): Application {
@@ -147,15 +183,20 @@ class PluginInstrumentation(
         try {
             var newIntent = intent
             if (intent?.component != null) {
+                val target = intent.component?.className.orEmpty()
                 try {
-                    val pluginClazz = pluginClassloader?.loadClass(intent.component?.className)
+                    val loader = moduleClassloader ?: PluginInstrumentation::class.java.classLoader
+                    val pluginClazz = runCatching { loader.loadClass(target) }.getOrNull()
                     if (pluginClazz != null && IPluginActivity::class.java.isAssignableFrom(pluginClazz)) {
                         newIntent = Intent().apply { setClassName(who!!, stubActivity) }
                         intent.extras?.let { newIntent.putExtras(it) }
                         newIntent.putExtra(PLUGIN_PROXY_ACTIVITY, pluginClazz.name)
+                        // 兜底：newActivity 若拿不到 extra（Intent 被宿主/AMS 重建），仍能还原模块页
+                        pending_plugin_activity = pluginClazz.name
+                        XplerLog.d("plugin: $target -> stub($stubActivity)")
                     }
                 } catch (e: Exception) {
-                    // KLogCat.e(e)
+                    XplerLog.e("plugin: 解析 $target 失败 ${e.javaClass.name}: ${e.message}")
                 }
             }
 
@@ -190,14 +231,9 @@ class PluginInstrumentation(
     }
 
     override fun newActivity(cl: ClassLoader?, className: String?, intent: Intent?): Activity {
-        val xplerPlugin = intent?.getStringExtra(PLUGIN_PROXY_ACTIVITY) ?: ""
-        if (xplerPlugin.isNotEmpty()) {
-            val activity = pluginClassloader!!.loadClass(xplerPlugin).newInstance() as Activity
-            return activity
-        }
+        val plugin = resolvePluginActivity(intent)
+        plugin?.let { return it }
         return mBase.newActivity(cl, className, intent)
     }
 
-    private val pluginClassloader: ClassLoader?
-        get() = moduleClassloader ?: PluginInstrumentation.classLoader
 }

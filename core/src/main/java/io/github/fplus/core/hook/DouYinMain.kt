@@ -1,8 +1,10 @@
 package io.github.fplus.core.hook
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.os.Bundle
 import com.freegang.extension.child
 import com.freegang.extension.need
 import com.freegang.ktutils.app.KActivityUtils
@@ -13,12 +15,16 @@ import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.Constant
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.helper.TimerExitHelper
 import io.github.fplus.plugin.injectRes
 import io.github.fplus.plugin.proxy.v1.PluginBridge
 import io.github.xpler.core.XplerHelper
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.XplerModule
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XposedBridge
+import io.github.xpler.xapi.XposedHelpers
 import java.util.zip.ZipFile
 
 class DouYinMain private constructor(private val app: Application) {
@@ -47,7 +53,11 @@ class DouYinMain private constructor(private val app: Application) {
 
         // 等待宿主 ClassLoader 就绪的重试计数（1.5s 一次，约 30s 封顶）
         private const val MAX_INIT_RETRY = 20
+
+        /** 宿主主页（模块设置跳转的落点） */
+        private const val MAIN_ACTIVITY_NAME = "com.ss.android.ugc.aweme.main.MainActivity"
         private val initAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+
 
         /** 宿主 ClassLoader 是否已挂载业务 dex */
         private fun isHostClassLoaderReady(app: Application): Boolean {
@@ -108,11 +118,20 @@ class DouYinMain private constructor(private val app: Application) {
             XplerLog.e(it)
         }
         runCatching {
+            XplerLog.i("[DouYinMain] init-step 1/5: exportNative")
             exportNative(app)
 
             // 插件化注入
+            XplerLog.i("[DouYinMain] init-step 2/5: PluginBridge/injectRes")
             PluginBridge.init(app, "com.ss.android.ugc.aweme.setting.ui.AboutActivity")
             injectRes(app.resources)
+
+            // 模块设置跳转必须在 MainActivity.onCreate 之前就位：
+            // 从模块 App 点「模块设置」时抖音可能刚被冷启动，此时 installHostHooks（60s 后）
+            // 还没挂上 HMainActivity，只会看到抖音主界面/关于页。这里在 Application.onCreate
+            // 阶段先补一个只负责该跳转的早期 Hook，正常期仍由 HMainActivity 接管（标记消费，
+            // 不会重复跳转）。
+            installEarlyModuleSettingHook()
 
             // 全局Application
             KAppUtils.setApplication(app)
@@ -131,12 +150,15 @@ class DouYinMain private constructor(private val app: Application) {
             KAppCrashUtils.init(app, "抖音异常退出!", intent)
 
             // 高刷功能独立于抖音混淆类与 DexKit 结果。
+            XplerLog.i("[DouYinMain] init-step 3/5: 高刷")
             HHighRefreshRate(app).install()
 
             // 定时退出
+            XplerLog.i("[DouYinMain] init-step 4/5: 定时退出")
             initTimedShutdown(app)
 
             // search and hook
+            XplerLog.i("[DouYinMain] init-step 5/5: DexkitBuilder")
             DexkitBuilder.running(
                 app = app,
                 // 缓存版本号：改动 DexkitBuilder 里的任何 matcher 都必须递增它，
@@ -150,23 +172,34 @@ class DouYinMain private constructor(private val app: Application) {
                 //           同时缓存读取增加有效性校验，需强制重建一次缓存
                 version = 35,
                 searchBefore = {
-                    HPhoneWindow()
-                    HActivity()
-                    // HMainActivity 移至 installHostHooks 延迟挂载：它的 onCreate hook 承担
-                    // 「模块 App → 模块设置」跳转检测（startModuleSetting extra），
-                    // 启动早期挂载会被冲掉导致设置入口失效
-                    HDetailActivity()
-                    HLandscapeFeedActivity()
-                    HLivePlayActivity()
-                    HDisallowInterceptRelativeLayout()
-                    HMainTabStripScrollView()
-                    HFlippableViewPager()
-                    HPlayerController()
-                    HPenetrateTouchRelativeLayout()
-                    HInteractStickerParent()
-                    HGifEmojiDetailActivity()
-                    HEmojiDetailDialog()
-                    HDialog()
+                    // 逐条分步日志：定位初始化在哪个 hook 构造上卡住
+                    // （41.x 实测出现过初始化阻塞在 searchBefore 内部的情况）
+                    val steps: List<Pair<String, () -> Unit>> = listOf(
+                        "HPhoneWindow" to { HPhoneWindow() },
+                        "HActivity" to { HActivity() },
+                        // HMainActivity 移至 installHostHooks 延迟挂载：它的 onCreate hook 承担
+                        // 「模块 App → 模块设置」跳转检测（startModuleSetting extra），
+                        // 启动早期挂载会被冲掉导致设置入口失效
+                        "HDetailActivity" to { HDetailActivity() },
+                        "HLandscapeFeedActivity" to { HLandscapeFeedActivity() },
+                        "HLivePlayActivity" to { HLivePlayActivity() },
+                        "HDisallowInterceptRelativeLayout" to { HDisallowInterceptRelativeLayout() },
+                        "HMainTabStripScrollView" to { HMainTabStripScrollView() },
+                        "HFlippableViewPager" to { HFlippableViewPager() },
+                        "HPlayerController" to { HPlayerController() },
+                        "HPenetrateTouchRelativeLayout" to { HPenetrateTouchRelativeLayout() },
+                        "HInteractStickerParent" to { HInteractStickerParent() },
+                        "HGifEmojiDetailActivity" to { HGifEmojiDetailActivity() },
+                        "HEmojiDetailDialog" to { HEmojiDetailDialog() },
+                        "HDialog" to { HDialog() },
+                    )
+                    for ((name, block) in steps) {
+                        XplerLog.i("[DouYinMain] searchBefore: $name")
+                        runCatching(block).onFailure {
+                            XplerLog.e("[DouYinMain] searchBefore $name 失败: ${it.javaClass.name}: ${it.message}")
+                        }
+                    }
+                    XplerLog.i("[DouYinMain] searchBefore 全部完成")
                 },
                 searchAfter = {
                     // 延迟挂载：抖音启动高峰期（SafeModeV4 / 字节码优化窗口）会在主线程
@@ -189,9 +222,11 @@ class DouYinMain private constructor(private val app: Application) {
                     }
                 }
             )
+            XplerLog.i("[DouYinMain] init-step 5/5: DexkitBuilder 完成")
 
         }.onFailure {
             XplerLog.e(it)
+            XplerLog.i("[DouYinMain] init-step 失败: ${it.javaClass.name}: ${it.message}")
             KToastUtils.show(app, "Freedom+ Error: ${it.message}")
         }
     }
@@ -202,6 +237,7 @@ class DouYinMain private constructor(private val app: Application) {
      * 该窗口内挂到宿主类上的 hook 可能被字节码优化冲掉。
      */
     private fun installHostHooks() {
+        XplerLog.i("[DouYinMain] installHostHooks 开始挂载宿主类 hooks")
         // 每个 Hook 独立兜底：抖音 41.x 的类持续迁移/删除（如 DetailActivity、VerticalViewPager
         // 在部分机型/版本不可见），单个 Hook 在构造阶段抛异常时不能中断后续功能的挂载，
         // 否则排在后面的入口（如评论区语音下载）会被整体跳过。
@@ -256,6 +292,42 @@ class DouYinMain private constructor(private val app: Application) {
         install("HAnchorBackground") { HAnchorBackground() }
         // 广告拦截：不依赖 DexKit 结果，放最后执行
         install("HAdBlock") { HAdBlock() }
+    }
+
+    /**
+     * 早期挂载「模块设置」跳转 Hook。
+     *
+     * 只做 [ModuleSettingHelper.handleLaunchExtra] 这一件事，不承担其它宿主 UI Hook，
+     * 因此可以安全地在启动早期挂载；与 HMainActivity 的同类 Hook 通过消费
+     * `startModuleSetting` 标记保证幂等。
+     */
+    private fun installEarlyModuleSettingHook() {
+        runCatching {
+            val main_activity = Class.forName(MAIN_ACTIVITY_NAME, false, hostApplication?.classLoader)
+            val onCreate = XposedHelpers.findMethodExact(main_activity, "onCreate", Bundle::class.java)
+            XposedBridge.hookMethod(onCreate, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val activity = param.thisObject as? Activity ?: return
+                    runCatching { ModuleSettingHelper.handleLaunchExtra(activity, null) }
+                        .onFailure { XplerLog.e(it) }
+                }
+            })
+            runCatching {
+                val onNewIntent =
+                    XposedHelpers.findMethodExact(main_activity, "onNewIntent", Intent::class.java)
+                XposedBridge.hookMethod(onNewIntent, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val activity = param.thisObject as? Activity ?: return
+                        val intent = param.args.getOrNull(0) as? Intent
+                        runCatching { ModuleSettingHelper.handleLaunchExtra(activity, intent) }
+                            .onFailure { XplerLog.e(it) }
+                    }
+                })
+            }.onFailure { XplerLog.e(it) }
+            XplerLog.i("[DouYinMain] 模块设置跳转 Hook 已提前挂载")
+        }.onFailure {
+            XplerLog.e("[DouYinMain] 模块设置跳转 Hook 挂载失败: ${it.javaClass.name}: ${it.message}")
+        }
     }
 
     @SuppressLint("UnsafeDynamicallyLoadedCode")

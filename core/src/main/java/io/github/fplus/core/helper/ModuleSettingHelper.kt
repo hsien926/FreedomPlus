@@ -27,6 +27,45 @@ import io.github.fplus.plugin.proxy.v1.PluginBridge
 object ModuleSettingHelper {
     private const val MODULE_MAIN_ACTIVITY = "io.github.fplus.activity.MainActivity"
 
+    /** 模块 App 拉起模块设置时携带的标记（与 HomeActivity.toModuleSetting 对应） */
+    const val EXTRA_START_MODULE_SETTING = "startModuleSetting"
+
+    /**
+     * 处理「模块 App → 模块设置」的启动标记。
+     *
+     * 抖音冷启动时 MainActivity 会在模块 Hook 就绪前创建，因此核心包初始化阶段就会挂一个
+     * 早期 Hook；正常运行期由 [io.github.fplus.core.hook.HMainActivity] 的 onCreate /
+     * onNewIntent 负责。两处共用本方法，靠消费标记保证只跳一次。
+     *
+     * @param sourceIntent onNewIntent 传入的新 Intent；onCreate 传 null，改读 Activity.intent
+     * @return 是否命中并处理了设置跳转
+     */
+    fun handleLaunchExtra(activity: Activity, sourceIntent: Intent?): Boolean {
+        val intent = sourceIntent ?: activity.intent ?: return false
+        if (!intent.getBooleanExtra(EXTRA_START_MODULE_SETTING, false)) return false
+
+        // 先消费标记，避免宿主复用 Intent / 多个入口重复处理
+        intent.removeExtra(EXTRA_START_MODULE_SETTING)
+        // 插件代理可能被宿主启动后期重写，启动设置页前确保代理在位
+        PluginBridge.ensureHooked()
+        val setting_intent = Intent(intent).apply {
+            setClass(activity, FreedomSettingActivity::class.java)
+            putExtra("isModuleStart", true)
+            putExtra("isDark", activity.isDarkMode)
+        }
+        val options = ActivityOptions.makeCustomAnimation(
+            activity,
+            android.R.anim.slide_in_left,
+            android.R.anim.slide_out_right,
+        )
+        activity.startActivity(setting_intent, options.toBundle())
+        if (sourceIntent == null) {
+            // onCreate 阶段：结束宿主页，避免设置页背后压着一个 MainActivity
+            activity.finish()
+        }
+        return true
+    }
+
     private val open_gate = MonotonicOpenGate()
 
     fun open(context: Context) {

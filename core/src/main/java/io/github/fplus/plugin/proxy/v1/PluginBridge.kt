@@ -4,7 +4,11 @@ import android.annotation.SuppressLint
 import android.app.Application
 import android.app.Instrumentation
 import android.content.ComponentName
+import android.content.Intent
 import io.github.fplus.plugin.proxySingle
+import io.github.xpler.core.XplerLog
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XposedBridge
 
 object PluginBridge {
     // 记录 stub（关于页）类名，供 ensureHooked 在任意时机重挂代理
@@ -13,7 +17,11 @@ object PluginBridge {
 
     // 挂载时的代理引用（重挂时更新），用于检测是否被宿主覆盖
     private var mounted_instrumentation: Instrumentation? = null
+
     private var mounted_package_manager: Any? = null
+
+    /** 框架级 newActivity 兜底只会挂一次 */
+    private val framework_hook_installed = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // Activity 启动监听：execStartActivity 是插件代理中被验证最稳定的一环，
     // 供模块功能感知「某个宿主 Activity 已被启动」这一可靠时机
@@ -39,6 +47,37 @@ object PluginBridge {
         hooked_application = application
         hookPackageManager(application, stubActivity)
         hookInstrumentation(application, stubActivity)
+        hookFrameworkNewActivity()
+    }
+
+    /**
+     * 在 `Instrumentation.newActivity` 上再挂一层框架级兜底。
+     *
+     * 实例代理（[PluginInstrumentation]）可能被宿主在「startActivity 之后、实例化之前」
+     * 重新包掉，导致 stub 被原样创建出来（用户看到的是抖音「关于」页）。
+     * 这里直接 Hook 框架方法，不依赖当前 `mInstrumentation` 是谁：
+     * Intent 里带代理标记时返回模块 Activity，覆盖所有 Instrumentation 子类。
+     */
+    private fun hookFrameworkNewActivity() {
+        if (!framework_hook_installed.compareAndSet(false, true)) return
+        runCatching {
+            val method = Instrumentation::class.java.getDeclaredMethod(
+                "newActivity",
+                ClassLoader::class.java,
+                String::class.java,
+                Intent::class.java,
+            )
+            XposedBridge.hookMethod(method, object : XC_MethodHook() {
+                override fun beforeHookedMethod(param: MethodHookParam) {
+                    val intent = param.args.getOrNull(2) as? Intent ?: return
+                    val activity = PluginInstrumentation.resolvePluginActivity(intent) ?: return
+                    param.result = activity
+                }
+            })
+            XplerLog.i("plugin: 已挂载 Instrumentation.newActivity 兜底")
+        }.onFailure {
+            XplerLog.e("plugin: 挂载 newActivity 兜底失败 ${it.javaClass.name}: ${it.message}")
+        }
     }
 
     /**
@@ -52,6 +91,7 @@ object PluginBridge {
     fun ensureHooked() {
         val application = hooked_application ?: return
         val stub = stub_activity ?: return
+        hookFrameworkNewActivity()
         runCatching {
             val activityThreadClazz = Class.forName("android.app.ActivityThread")
             val activityThreadObj = activityThreadClazz.getDeclaredMethod("currentActivityThread").apply {

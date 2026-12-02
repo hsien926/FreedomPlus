@@ -2,7 +2,6 @@ package io.github.fplus.core.hook
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -22,7 +21,6 @@ import com.freegang.extension.firstParentOrNull
 import com.freegang.extension.forEachChild
 import com.freegang.extension.forEachWhereChild
 import com.freegang.extension.is64BitDalvik
-import com.freegang.extension.isDarkMode
 import com.freegang.extension.parentView
 import com.freegang.extension.postRunning
 import com.freegang.extension.removeInParent
@@ -34,10 +32,9 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
-import io.github.fplus.plugin.proxy.v1.PluginBridge
+import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.hook.logic.ClipboardLogic
 import io.github.fplus.core.hook.logic.DownloadLogic
-import io.github.fplus.core.ui.activity.FreedomSettingActivity
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.hookClass
@@ -170,30 +167,21 @@ class HMainActivity : BaseHook() {
     @OnBefore("onCreate")
     fun onCreateBefore(params: MethodParam, savedInstanceState: Bundle?) {
         hookBlockRunning(params) {
-            thisActivity.runCatching {
-                val source_intent = intent ?: return@runCatching
-                val startModuleSetting = source_intent.getBooleanExtra("startModuleSetting", false)
-                if (startModuleSetting) {
-                    source_intent.removeExtra("startModuleSetting")
-                    // 插件代理可能被宿主启动后期重写，启动设置页前确保代理在位
-                    PluginBridge.ensureHooked()
-                    val activity = this
-                    val setting_intent = Intent(source_intent).apply {
-                        setClass(activity, FreedomSettingActivity::class.java)
-                        putExtra("isModuleStart", true)
-                        putExtra("isDark", activity.isDarkMode)
-                    }
-                    val options = ActivityOptions.makeCustomAnimation(
-                        this,
-                        android.R.anim.slide_in_left,
-                        android.R.anim.slide_out_right
-                    )
-                    startActivity(setting_intent, options.toBundle())
-                    finish()
-                }
-            }.onFailure {
-                XplerLog.e(it)
-            }
+            runCatching { ModuleSettingHelper.handleLaunchExtra(thisActivity, null) }
+                .onFailure { XplerLog.e(it) }
+        }
+    }
+
+    /**
+     * 模块 App 点「模块设置」时，抖音的 MainActivity 通常已经在运行。
+     * 此时启动 Intent 只会走 onNewIntent（不会再走 onCreate），
+     * 只挂 onCreate 会导致「点了没反应 / 落到宿主页面」，所以这里同样处理。
+     */
+    @OnBefore("onNewIntent")
+    fun onNewIntentBefore(params: MethodParam, intent: Intent?) {
+        hookBlockRunning(params) {
+            runCatching { ModuleSettingHelper.handleLaunchExtra(thisActivity, intent) }
+                .onFailure { XplerLog.e(it) }
         }
     }
 
