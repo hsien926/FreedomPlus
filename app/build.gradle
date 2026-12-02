@@ -69,7 +69,8 @@ android {
         }
 
         ndk {
-            abiFilters "armeabi-v7a", "arm64-v8a"
+            // x86/x86_64 供 Android 17 等模拟器环境使用；真机仍按 arm 目录打包。
+            abiFilters "armeabi-v7a", "arm64-v8a", "x86", "x86_64"
         }
     }
 

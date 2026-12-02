@@ -413,8 +413,13 @@ class HAdBlock : BaseHook() {
      * 这里经 ActivityThread 取宿主 Application，再交给 ktutils 解析 PackageInfo。
      */
     private fun hostVersionName(): String = runCatching {
-        val activityThread = Class.forName("android.app.ActivityThread")
-        val app = activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
+        // 优先使用初始化阶段缓存的宿主 Application，避免 Android 17 / 定制 ROM
+        // 收紧隐藏 API 后 ActivityThread.currentApplication() 反射失败。
+        val app = runCatching { KAppUtils.getApplication }.getOrNull()
+            ?: runCatching {
+                val activityThread = Class.forName("android.app.ActivityThread")
+                activityThread.getMethod("currentApplication").invoke(null) as? android.app.Application
+            }.getOrNull()
         app?.let { KAppUtils.getVersionName(it) } ?: "?"
     }.getOrDefault("?")
 

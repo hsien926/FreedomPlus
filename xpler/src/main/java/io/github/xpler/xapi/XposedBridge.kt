@@ -4,7 +4,6 @@ package io.github.xpler.xapi
 import android.util.Log
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Hooker
-import io.github.libxposed.api.XposedInterface.Invoker
 import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Member
@@ -21,6 +20,10 @@ object XposedBridge {
 
     @JvmField
     var TAG: String = "XplerBridge"
+
+    // 能力探测失败只提示一次，避免每个 Hook 都刷一条日志。
+    private val protective_mode_reported = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val origin_type_reported = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun log(message: String) {
         XposedRuntime.log(Log.INFO, TAG, message)
@@ -40,11 +43,36 @@ object XposedBridge {
      */
     fun hookMethod(member: Member, callback: XC_MethodHook): XC_MethodHook.Unhook {
         require(member is Executable) { "只能 Hook 方法与构造方法，收到：$member" }
-        val handle = XposedRuntime.api
-            .hook(member)
-            .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-            .intercept(BridgeHooker(callback))
+        val builder = XposedRuntime.api.hook(member)
+        applyProtectiveMode(builder)
+        val handle = builder.intercept(BridgeHooker(callback))
         return XC_MethodHook.Unhook(handle)
+    }
+
+    /**
+     * 启用 libxposed API 102 的异常保护模式。
+     *
+     * `ExceptionMode` 是 102 才新增的能力，101 框架的 API 类里没有该枚举/方法。
+     * 这里用反射按能力探测：框架支持时保持原有保护语义，不支持时沿用默认异常模式，
+     * 避免同一份模块在旧框架上因 NoSuchMethodError 导致所有 Hook 注册失败。
+     */
+    private fun applyProtectiveMode(builder: XposedInterface.HookBuilder) {
+        if (XposedRuntime.apiVersion < 102) return
+        runCatching {
+            val method = builder.javaClass.methods.firstOrNull {
+                it.name == "setExceptionMode" && it.parameterTypes.size == 1
+            } ?: return
+            val protective = method.parameterTypes[0].getField("PROTECTIVE").get(null)
+            method.invoke(builder, protective)
+        }.onFailure {
+            if (protective_mode_reported.compareAndSet(false, true)) {
+                XposedRuntime.log(
+                    Log.DEBUG,
+                    TAG,
+                    "框架未提供 ExceptionMode.PROTECTIVE，沿用默认异常模式: ${it.javaClass.simpleName}: ${it.message}",
+                )
+            }
+        }
     }
 
     /**
@@ -57,11 +85,36 @@ object XposedBridge {
     ): Any? {
         require(member is Method) { "invokeOriginalMethod 只支持普通方法，收到：$member" }
         return try {
-            XposedRuntime.api.getInvoker(member)
-                .setType(Invoker.Type.ORIGIN)
-                .invoke(thisObject, *(args ?: emptyArray()))
+            val invoker = XposedRuntime.api.getInvoker(member)
+            applyOriginType(invoker)
+            invoker.invoke(thisObject, *(args ?: emptyArray()))
         } catch (e: InvocationTargetException) {
             throw e.cause ?: e
+        }
+    }
+
+    /**
+     * 显式指定调用原始实现（绕过 Hook）。
+     *
+     * `Invoker.Type` 同样只在 API 102 提供；101 框架的 `invoke()` 本身就是调用原始方法，
+     * 因此探测失败时直接保留默认行为，不影响调用语义。
+     */
+    private fun applyOriginType(invoker: Any) {
+        if (XposedRuntime.apiVersion < 102) return
+        runCatching {
+            val method = invoker.javaClass.methods.firstOrNull {
+                it.name == "setType" && it.parameterTypes.size == 1
+            } ?: return
+            val origin = method.parameterTypes[0].getField("ORIGIN").get(null)
+            method.invoke(invoker, origin)
+        }.onFailure {
+            if (origin_type_reported.compareAndSet(false, true)) {
+                XposedRuntime.log(
+                    Log.DEBUG,
+                    TAG,
+                    "框架未提供 Invoker.Type.ORIGIN，沿用默认原始调用: ${it.javaClass.simpleName}: ${it.message}",
+                )
+            }
         }
     }
 

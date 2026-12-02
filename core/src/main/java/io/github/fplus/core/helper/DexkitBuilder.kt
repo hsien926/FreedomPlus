@@ -83,8 +83,14 @@ object DexkitBuilder {
         searchAfter: Runnable,
     ) {
         searchBefore.run()
-        readCacheOrStartSearch(app, version)
-        searchAfter.run()
+        try {
+            readCacheOrStartSearch(app, version)
+        } finally {
+            // DexKit 在部分系统版本（如 Android 17）或宿主版本上可能搜索失败并抛异常；
+            // 无论结果如何都要执行延迟 Hook 挂载，否则不依赖 DexKit 结果的功能
+            // （评论区语音下载、高刷、模块设置入口等）会被整体跳过。
+            searchAfter.run()
+        }
     }
 
     /**

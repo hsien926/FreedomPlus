@@ -72,8 +72,19 @@ object XposedRuntime {
             .onFailure { Log.println(priority, tag, "$message\n${Log.getStackTraceString(throwable)}") }
     }
 
-    /** 兜底进程名：`ActivityThread.currentProcessName()` 自 API 21 起稳定可用。 */
+    /**
+     * 兜底进程名。
+     *
+     * 优先读 `/proc/self/cmdline`：不依赖隐藏 API，Android 7 到 Android 17 以及各厂商
+     * 定制 ROM 下都稳定可用；`ActivityThread.currentProcessName()` 仅作为最后兜底，
+     * 避免新系统收紧隐藏 API 后拿不到进程名而导致作用域判断全部失效。
+     */
     private fun currentProcessName(): String {
+        runCatching {
+            val bytes = java.io.File("/proc/self/cmdline").readBytes()
+            val end = bytes.indexOf(0).let { if (it < 0) bytes.size else it }
+            return String(bytes, 0, end, Charsets.UTF_8).trim()
+        }
         return runCatching {
             val activityThread = Class.forName("android.app.ActivityThread")
             activityThread.getDeclaredMethod("currentProcessName")

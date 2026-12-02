@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import com.freegang.extension.child
 import com.freegang.extension.need
@@ -25,6 +26,7 @@ import io.github.xpler.core.XplerModule
 import io.github.xpler.xapi.XC_MethodHook
 import io.github.xpler.xapi.XposedBridge
 import io.github.xpler.xapi.XposedHelpers
+import java.io.File
 import java.util.zip.ZipFile
 
 class DouYinMain private constructor(private val app: Application) {
@@ -345,43 +347,90 @@ class DouYinMain private constructor(private val app: Application) {
 
     @SuppressLint("UnsafeDynamicallyLoadedCode")
     private fun exportNative(app: Application) {
-        val abi = if (KAppUtils.is64BitDalvik()) "arm64-v8a" else "armeabi-v7a"
         val libDir = ConfigV1.getConfigDir(app).child("lib").need()
-        val libDexkit = libDir.child("libdexkit.so")
-        val libMmkv = libDir.child("libmmkv.so")
+        val moduleApk = XplerModule.modulePath
+        check(moduleApk.isNotEmpty()) { "模块 APK 路径为空，无法释放原生库" }
 
-        val dexkitSo = "lib/${abi}/libdexkit.so"
-        val mmkbSo = "lib/${abi}/libmmkv.so"
-
-        // 16 KB 页兼容：模块升级后 APK 内的 .so 会被替换，仅判断文件是否存在会继续复用
-        // 旧版（4 KB 对齐）库，导致在 16 KB 页设备上加载失败。这里按文件大小差异判断，
-        // 本地副本与 APK 内不一致时重新提取。
-        val zipFile = ZipFile(XplerModule.modulePath)
+        val zipFile = ZipFile(moduleApk)
+        val abi: String
         try {
-            val dexkitEntry = zipFile.getEntry(dexkitSo)
-            val mmkvEntry = zipFile.getEntry(mmkbSo)
+            // 按设备真实 ABI 选择库目录，兼容 arm64 / armv7 / x86_64 / x86（模拟器）。
+            // 旧实现只按 VMRuntime 位数在 arm64/armv7 间二选一：x86 模拟器，以及
+            // Android 17 / 定制 ROM 收紧隐藏 API 导致位数误判时，会选到错误 ABI 而
+            // 让 System.load 直接失败，模块初始化随之中断。
+            abi = selectNativeAbi(zipFile)
+                ?: throw IllegalStateException(
+                    "模块 APK 内没有匹配当前进程的原生库，设备 ABI=${Build.SUPPORTED_ABIS.joinToString()}"
+                )
+            XplerLog.i(
+                "[DouYinMain] native abi=$abi is64Bit=${KAppUtils.is64BitDalvik()} " +
+                    "sdk=${Build.VERSION.SDK_INT}"
+            )
 
-            if (!libDexkit.exists() || libDexkit.length() != dexkitEntry.size) {
-                zipFile.getInputStream(dexkitEntry).use { input ->
-                    libDexkit.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            }
-            if (!libMmkv.exists() || libMmkv.length() != mmkvEntry.size) {
-                zipFile.getInputStream(mmkvEntry).use { input ->
-                    libMmkv.outputStream().use { output ->
-                        input.copyTo(output)
-                    }
-                }
-            }
+            // 16 KB 页兼容：模块升级后 APK 内的 .so 会被替换，仅判断文件是否存在会继续复用
+            // 旧版（4 KB 对齐）库，导致在 16 KB 页设备上加载失败。这里按文件大小差异判断，
+            // 本地副本与 APK 内不一致时重新提取。
+            extractNativeLib(zipFile, "lib/$abi/libdexkit.so", libDir.child("libdexkit.so"))
+            extractNativeLib(zipFile, "lib/$abi/libmmkv.so", libDir.child("libmmkv.so"))
         } finally {
             zipFile.close()
         }
 
-        System.load(libDexkit.absolutePath)
+        System.load(libDir.child("libdexkit.so").absolutePath)
         ConfigV1.initialize(app) { _ ->
-            System.load(libMmkv.absolutePath)
+            System.load(libDir.child("libmmkv.so").absolutePath)
+        }
+    }
+
+    /**
+     * 选择 APK 内可用的原生库 ABI。
+     *
+     * 先按当前进程位数过滤，再按 [Build.SUPPORTED_ABIS] 顺序取第一个同时包含
+     * libdexkit.so 与 libmmkv.so 的目录，避免在 x86 模拟器或 32 位兼容进程上
+     * 误选 64 位库导致加载失败。
+     */
+    private fun selectNativeAbi(zipFile: ZipFile): String? {
+        val is64Bit = KAppUtils.is64BitDalvik()
+        val supported = Build.SUPPORTED_ABIS.toList()
+        val abi64 = Build.SUPPORTED_64_BIT_ABIS.toSet()
+        val ordered = supported.filter { (it in abi64) == is64Bit } + supported
+        val candidates = ordered + listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+        return candidates.distinct().firstOrNull { abi ->
+            zipFile.getEntry("lib/$abi/libdexkit.so") != null &&
+                zipFile.getEntry("lib/$abi/libmmkv.so") != null
+        }
+    }
+
+    /**
+     * 将 APK 内的原生库释放到模块私有目录。
+     *
+     * 先写临时文件再原子改名，避免抖音多进程并发初始化时把目标 .so 覆盖成半截文件。
+     */
+    private fun extractNativeLib(zipFile: ZipFile, entryName: String, target: File) {
+        val entry = zipFile.getEntry(entryName)
+            ?: throw IllegalStateException("模块 APK 缺少原生库: $entryName")
+        if (target.exists() && target.length() == entry.size) return
+
+        val parent = target.parentFile
+            ?: throw IllegalStateException("原生库目录无效: $target")
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IllegalStateException("无法创建原生库目录: $parent")
+        }
+
+        val temp = File(parent, "${target.name}.tmp.${android.os.Process.myPid()}")
+        try {
+            zipFile.getInputStream(entry).use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!temp.renameTo(target)) {
+                target.delete()
+                if (!temp.renameTo(target)) {
+                    temp.copyTo(target, overwrite = true)
+                    temp.delete()
+                }
+            }
+        } finally {
+            if (temp.exists()) temp.delete()
         }
     }
 
