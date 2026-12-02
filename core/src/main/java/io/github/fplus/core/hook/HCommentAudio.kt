@@ -1,8 +1,9 @@
-﻿// Kotlin · HCommentAudio.kt · Android 7+ / Xposed · 评论区语音消息下载
+// Kotlin · HCommentAudio.kt · Android 7+ / Xposed · 评论区语音消息下载
 package io.github.fplus.core.hook
 
 import android.app.Activity
 import android.app.Application
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.View
@@ -83,6 +84,18 @@ class HCommentAudio : BaseHook() {
         /** 长按直下已触发过下载的 vid（进程级去重，防止反复打开面板时重复下载） */
         private val auto_downloaded_vids: MutableSet<String> =
             java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+        /** 注入条目的标题文案 */
+        private const val SAVE_ROW_TITLE = "保存语音"
+
+        /** 「保存到相册」条目标题（图标解析的定位文案；该条目仅在带图评论的抽屉里渲染） */
+        private const val SAVE_ALBUM_TITLE = "保存到相册"
+
+        /** 「保存到相册」图标资源名（进程级缓存；任一路径解析成功后，任意场景可 getIdentifier 重建） */
+        private var cached_icon_res_name: String? = null
+
+        /** 「保存到相册」图标 Drawable 兜底缓存（资源名重建失败时使用） */
+        private var cached_icon_drawable: Drawable? = null
     }
 
     private val config get() = ConfigV1.get()
@@ -575,7 +588,7 @@ class HCommentAudio : BaseHook() {
             val audio = find_comment_audio(anchorItem) ?: continue
             val vid = read_vid(audio) ?: continue
 
-            if (handle_panel(root, anchorItem, vid)) {
+            if (handle_panel(root, anchorItem, vid, null)) {
                 XplerLog.i("[HCommentAudio] 抽屉「保存语音」已插入（window 路径） vid=$vid")
                 return true
             }
@@ -631,7 +644,7 @@ class HCommentAudio : BaseHook() {
         val audio = find_comment_audio(panelModel) ?: return false
         val vid = read_vid(audio) ?: return false
 
-        if (handle_panel(decor, anchorItem, vid)) {
+        if (handle_panel(decor, anchorItem, vid, panelModel)) {
             inserted_dialogs[dialog] = true
             XplerLog.i("[HCommentAudio] 抽屉「保存语音」已插入 vid=$vid")
             return true
@@ -645,11 +658,11 @@ class HCommentAudio : BaseHook() {
      *  2. 语音评论的长按手势直接触发下载（每个 vid 仅一次），
      *     面板本身保持原生交互（收藏/举报等不受影响）。
      */
-    private fun handle_panel(panelRoot: View, anchorItem: View, vid: String): Boolean {
+    private fun handle_panel(panelRoot: View, anchorItem: View, vid: String, modelHint: Any?): Boolean {
         // 长按直下优先触发（即使按钮因面板结构差异插入失败，长按手势仍然可用）
         auto_download_once(panelRoot, vid)
-        return find_text_view_by_text(panelRoot, "保存语音") != null ||
-            insert_save_row(panelRoot, anchorItem, vid)
+        return find_text_view_by_text(panelRoot, SAVE_ROW_TITLE) != null ||
+            insert_save_row(panelRoot, anchorItem, vid, modelHint)
     }
 
     /** 长按直下：同一 vid 只在首次长按面板出现时自动下载，避免重复打扰 */
@@ -661,48 +674,287 @@ class HCommentAudio : BaseHook() {
     }
 
     /**
-     * 在长按面板的原生条目下方插入「保存语音」行。
-     * 样式参照宿主条目内的标题 TextView，插入容器与锚点条目同级。
+     * 在长按面板插入「保存语音」条目（41.3.0 界面树实测结构）。
+     *
+     * 原生抽屉每组为 `LinearLayout(5yb)`，子元素按
+     * `[条目外层 FrameLayout, 分隔线, 条目外层 FrameLayout, ...]` 排列；
+     * 每个条目 = `CommentLongPressItemView` → `ConstraintLayout` →
+     * `[FrameLayout{ SmartImageView(id/icon) }, DuxTextView(id/title), ...]`。
+     *
+     * 注入行完全复刻该结构（图标 + 标题 + 组末分隔线）：尺寸、边距、字号、
+     * 配色、按压反馈全部取自锚点条目的实测值，不硬编码像素；
+     * 图标使用宿主「保存到相册」条目的图标（见 [resolve_save_icon]）；
+     * 插入位置为锚点条目（「收藏」）所在组的末尾，不打断原生相邻条目。
      */
-    private fun insert_save_row(panelRoot: View, anchorItem: View, vid: String): Boolean {
-        val container = anchorItem.parent as? ViewGroup ?: return false
+    private fun insert_save_row(panelRoot: View, anchorItem: View, vid: String, modelHint: Any?): Boolean {
+        // 锚点条目的外层包装与其所在组（条目 + 分隔线的直接父容器）
+        val wrapper = anchorItem.parent as? ViewGroup ?: return false
+        val group = wrapper.parent as? ViewGroup ?: return false
         val titleView = find_first_text_view(anchorItem) ?: return false
-
         val context = titleView.context
-        val saveTextView = android.widget.TextView(context).apply {
-            text = "保存语音"
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, titleView.textSize)
-            setTextColor(titleView.currentTextColor)
-            includeFontPadding = titleView.includeFontPadding
-            setPadding(
-                titleView.paddingLeft, titleView.paddingTop,
-                titleView.paddingRight, titleView.paddingBottom,
-            )
+
+        // —— 结构测量：全部取锚点条目实测值，天然适配 DPI 与版本差异 ——
+        val itemLoc = IntArray(2)
+        anchorItem.getLocationOnScreen(itemLoc)
+        val iconView = find_image_view(anchorItem)
+        var iconLeftOffset = 0
+        var iconWidth = 0
+        var iconHeight = 0
+        var titleGap = 0
+        var titleLeftOffset: Int
+        if (iconView != null) {
+            val iconLoc = IntArray(2)
+            iconView.getLocationOnScreen(iconLoc)
+            val titleLoc = IntArray(2)
+            titleView.getLocationOnScreen(titleLoc)
+            iconLeftOffset = iconLoc[0] - itemLoc[0]
+            iconWidth = iconView.width
+            iconHeight = iconView.height
+            titleLeftOffset = titleLoc[0] - itemLoc[0]
+            // 图标右缘到标题左缘的间距（实测 31px 量级，随版本实测取值）
+            titleGap = titleLeftOffset - (iconLeftOffset + iconWidth)
+        } else {
+            val titleLoc = IntArray(2)
+            titleView.getLocationOnScreen(titleLoc)
+            titleLeftOffset = titleLoc[0] - itemLoc[0]
         }
+
+        // —— 行结构：外层占位(FrameLayout，与条目外层同参) + 内容行(图标 + 标题) ——
+        val rowWrapper = android.widget.FrameLayout(context)
+        // 按压反馈与原生条目一致：复刻条目的背景与前景（ripple 属于前景）
+        runCatching {
+            rowWrapper.background = anchorItem.background
+            rowWrapper.foreground = anchorItem.foreground
+        }
+
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(
-                anchorItem.paddingLeft, anchorItem.paddingTop,
-                anchorItem.paddingRight, anchorItem.paddingBottom,
-            )
+            // 内容起点与原生条目对齐：有图标对齐图标位，无图标对齐标题位
+            setPadding(if (iconView != null) iconLeftOffset else titleLeftOffset, 0, 0, 0)
         }
-        row.addView(saveTextView)
 
-        val anchorParams = anchorItem.layoutParams
-        val rowParams = ViewGroup.LayoutParams(
-            anchorParams?.width ?: ViewGroup.LayoutParams.MATCH_PARENT,
-            anchorParams?.height ?: ViewGroup.LayoutParams.WRAP_CONTENT,
-        )
-        val insertIndex = container.indexOfChild(anchorItem) + 1
-        container.addView(row, insertIndex, rowParams)
+        // 图标：宿主「保存到相册」条目的图标
+        val icon = resolve_save_icon(panelRoot, modelHint)
+        if (icon != null && iconWidth > 0 && iconHeight > 0) {
+            val iconImageView = android.widget.ImageView(context).apply {
+                setImageDrawable(icon)
+                // 与原生条目图标一致：fitCenter，无 tint（宿主图标自带原色）
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }
+            row.addView(iconImageView, LinearLayout.LayoutParams(iconWidth, iconHeight).apply {
+                if (titleGap > 0) marginEnd = titleGap
+            })
+        }
 
-        row.setOnClickListener {
+        // 标题：样式逐项复刻锚点条目标题（字号/颜色/字重/行距/字距）
+        val saveTextView = android.widget.TextView(context).apply {
+            text = SAVE_ROW_TITLE
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, titleView.textSize)
+            setTextColor(titleView.currentTextColor)
+            typeface = titleView.typeface
+            includeFontPadding = titleView.includeFontPadding
+            setLineSpacing(titleView.lineSpacingExtra, titleView.lineSpacingMultiplier)
+            letterSpacing = titleView.letterSpacing
+        }
+        row.addView(saveTextView, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ))
+
+        rowWrapper.addView(row, android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+        ))
+
+        // 整行响应：触发当前评论语音的保存；重复点击由 SaveAudioLogic 的下载中去重兜底
+        rowWrapper.setOnClickListener {
             XplerLog.i("[HCommentAudio] 抽屉「保存语音」点击 vid=$vid")
-            row.setOnClickListener(null)
             start_download(saveTextView, vid)
         }
+
+        // —— 组末插入：先补一根组内既有样式的分隔线，再接注入行 ——
+        for (index in 0 until group.childCount) {
+            val child = group.getChildAt(index)
+            // 组内分隔线特征：高度 1–2px 的细条（实测 870×1px）
+            if (child.height < 1 || child.height > 2) continue
+            val srcParams = child.layoutParams as? LinearLayout.LayoutParams ?: continue
+            val separator = android.view.View(group.context).apply { background = child.background }
+            group.addView(separator, LinearLayout.LayoutParams(srcParams.width, srcParams.height).apply {
+                setMargins(srcParams.leftMargin, srcParams.topMargin, srcParams.rightMargin, srcParams.bottomMargin)
+            })
+            break
+        }
+        val rowWrapperParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (wrapper.height > 0) wrapper.height else ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply {
+            (wrapper.layoutParams as? LinearLayout.LayoutParams)?.let {
+                setMargins(it.leftMargin, it.topMargin, it.rightMargin, it.bottomMargin)
+            }
+        }
+        group.addView(rowWrapper, rowWrapperParams)
+
+        XplerLog.i(
+            "[HCommentAudio] 抽屉「保存语音」已插入(结构复刻) vid=$vid icon=${icon != null}, " +
+                "iconRes=$cached_icon_res_name",
+        )
         return true
+    }
+
+    // ---------------------------------------------------------------- //
+    //  「保存到相册」图标解析（注入行的图标来源）
+    // ---------------------------------------------------------------- //
+
+    /**
+     * 解析「保存语音」行使用的图标：宿主「保存到相册」条目的图标。
+     *
+     * 该条目只在长按带图评论时渲染进抽屉，但它的图标是宿主静态资源、
+     * 数据层常驻，因此按三路解析，任一路成功即写入进程级缓存，
+     * 之后语音评论等任意场景都能重建，不受「条目是否在场」限制：
+     *  a. 当前面板已渲染「保存到相册」条目 → 从条目实例取 Drawable，
+     *     并反射 framework 的 mResource 字段顺带记录资源名；
+     *  b. 面板数据模型（PanelModel）下钻 → 找到标题为「保存到相册」的
+     *     条目模型，按 drawable 类型校验其 Int 资源字段；
+     *  c. 进程级缓存 → 资源名 getIdentifier 重建优先，其次 Drawable 实例。
+     */
+    private fun resolve_save_icon(panelRoot: View, modelHint: Any?): Drawable? {
+        // a. 已渲染条目：从实例直接提取（最准确，含主题态）
+        find_item_view_by_title(panelRoot, SAVE_ALBUM_TITLE)?.let { item ->
+            extract_album_icon(item)?.let { return it }
+        }
+
+        val context = find_first_text_view(panelRoot)?.context ?: return null
+
+        // b. 数据模型下钻（不依赖条目渲染）
+        probe_icon_res_name(modelHint, context)?.let { name ->
+            drawable_by_res_name(context, name)?.let { return it }
+        }
+
+        // c. 进程级缓存
+        cached_icon_res_name?.let { name ->
+            drawable_by_res_name(context, name)?.let { return it }
+        }
+        cached_icon_drawable?.let {
+            return it.constantState?.newDrawable(context.resources, context.theme)?.mutate() ?: it
+        }
+        return null
+    }
+
+    /** 按标题文本定位原生抽屉条目（CommentLongPressItemView，限深 5 层防跨条目） */
+    private fun find_item_view_by_title(root: View, title: String): View? {
+        val titleView = find_text_view_by_text(root, title) ?: return null
+        var cur: View? = titleView
+        var depth = 0
+        while (cur != null && depth < 5) {
+            if (cur.javaClass.name.endsWith("CommentLongPressItemView")) return cur
+            cur = cur.parent as? View
+            depth++
+        }
+        return null
+    }
+
+    /** 在 View 子树中查找第一个 ImageView（宿主条目图标为 SmartImageView，继承 ImageView） */
+    private fun find_image_view(root: View): android.widget.ImageView? {
+        if (root is android.widget.ImageView) return root
+        if (root is ViewGroup) {
+            for (index in 0 until root.childCount) {
+                find_image_view(root.getChildAt(index))?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /** 从原生条目实例提取图标 Drawable，并尽可能记录资源名（framework mResource 字段） */
+    private fun extract_album_icon(item: View): Drawable? {
+        val iconView = find_image_view(item) ?: return null
+        val drawable = iconView.drawable ?: return null
+        // setImageResource 设置的图标：framework 在 mResource 字段留存 resId；
+        // 记录资源名后即可在任意场景按名重建（混淆后的数字资源名同样可用）
+        runCatching {
+            val field = android.widget.ImageView::class.java.getDeclaredField("mResource")
+            field.isAccessible = true
+            val resId = field.getInt(iconView)
+            if (resId != 0) {
+                cached_icon_res_name = iconView.resources.getResourceEntryName(resId)
+            }
+        }
+        cached_icon_drawable = drawable
+        return drawable.constantState?.newDrawable(iconView.resources)?.mutate() ?: drawable
+    }
+
+    /** 按资源名从宿主 resources 重建 Drawable（资源名来自缓存或模型下钻） */
+    private fun drawable_by_res_name(context: android.content.Context, name: String): Drawable? {
+        val resId = runCatching {
+            context.resources.getIdentifier(name, "drawable", context.packageName)
+        }.getOrDefault(0)
+        if (resId == 0) return null
+        return runCatching {
+            androidx.appcompat.content.res.AppCompatResources.getDrawable(context, resId)
+        }.getOrNull()
+    }
+
+    /**
+     * 从宿主面板数据模型下钻「保存到相册」条目的图标资源名。
+     * 条目模型在数据层常驻（是否渲染由业务过滤），该路径不受渲染限制；
+     * Int 资源字段先按应用资源段 0x7f... 粗筛，再用 getResourceTypeName
+     * 校验确为 drawable，避免误拿 type/color 等普通整型。
+     */
+    private fun probe_icon_res_name(modelRoot: Any?, context: android.content.Context): String? {
+        if (modelRoot == null) return null
+        val queue = ArrayDeque<Any>()
+        val seen: MutableSet<Any> = java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+        queue.addLast(modelRoot)
+        var inspected = 0
+        while (queue.isNotEmpty() && inspected < 160) {
+            val obj = queue.removeFirst()
+            if (!seen.add(obj)) continue
+            inspected++
+
+            // 展开：集合/Map 的元素 + 普通对象的声明字段
+            val values: List<Any?> = when (obj) {
+                is Map<*, *> -> obj.values.take(32)
+                is Collection<*> -> obj.take(32)
+                else -> obj.javaClass.declaredFields
+                    .take(64)
+                    .filterNot { java.lang.reflect.Modifier.isStatic(it.modifiers) }
+                    .mapNotNull { field ->
+                        runCatching {
+                            field.isAccessible = true
+                            field.get(obj)
+                        }.getOrNull()
+                    }
+            }
+
+            var titleHit = false
+            var drawableRes = 0
+            for (value in values) {
+                when (value) {
+                    is String -> if (value == SAVE_ALBUM_TITLE) titleHit = true
+                    is Int -> {
+                        // 应用资源段粗筛 + drawable 类型校验（非资源整型在校验时抛异常被吞掉）
+                        if (value > 0x7f000000 && value < 0x80000000 && drawableRes == 0) {
+                            val isDrawable = runCatching {
+                                context.resources.getResourceTypeName(value) == "drawable"
+                            }.getOrDefault(false)
+                            if (isDrawable) drawableRes = value
+                        }
+                    }
+                    null -> {}
+                    else -> {
+                        val isLeaf = value is String || value is Number || value is Boolean ||
+                            value is View || value is android.content.Context
+                        if (!isLeaf && seen.size < 256) queue.addLast(value)
+                    }
+                }
+            }
+            if (titleHit && drawableRes != 0) {
+                val name = runCatching { context.resources.getResourceEntryName(drawableRes) }.getOrNull()
+                if (!name.isNullOrBlank()) {
+                    cached_icon_res_name = name
+                    return name
+                }
+            }
+        }
+        return null
     }
 
     /** 在 View 树中按文字查找可见 TextView */
