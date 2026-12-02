@@ -88,7 +88,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
-import kotlin.system.exitProcess
 
 class FreedomSettingActivity : XplerActivity() {
     private val model by lazy {
@@ -96,7 +95,6 @@ class FreedomSettingActivity : XplerActivity() {
             .get(FreedomSettingVM::class.java)
     }
 
-    private var isModuleStart = false
     private var isDark = false
 
     private var showRestartAppDialog = mutableStateOf(false)
@@ -2438,7 +2436,6 @@ class FreedomSettingActivity : XplerActivity() {
     }
 
     private fun initExtra() {
-        isModuleStart = intent.getBooleanExtra("isModuleStart", false)
         isDark = intent.getBooleanExtra("isDark", false)
     }
 
@@ -2477,10 +2474,5 @@ class FreedomSettingActivity : XplerActivity() {
         }.onFailure {
             model.setVersionConfig(null)
         }
-    }
-
-    override fun finish() {
-        super.finish()
-        if (isModuleStart) exitProcess(0)
     }
 }
