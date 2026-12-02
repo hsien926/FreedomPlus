@@ -16,6 +16,8 @@ class SaveAudioLogic(
     private val context: Context,
     private val url: String,
     private val filename: String,
+    // 本地缓存直取源（宿主 TTNet 缓存的 .mdl 即完整音频容器）；非空时不走网络
+    private val sourceFile: File? = null,
 ) {
     companion object {
         private val config get() = ConfigV1.get()
@@ -38,6 +40,20 @@ class SaveAudioLogic(
             hook.showToast(context, "语音保存中, 请稍后..")
         }
     }
+
+    /** 按文件头嗅探音频容器格式 */
+    private fun detect_ext(file: File): String = runCatching {
+        file.inputStream().use { ins ->
+            val head = ByteArray(16)
+            val n = ins.read(head)
+            val text = String(head, 0, maxOf(n, 0), Charsets.ISO_8859_1)
+            when {
+                text.contains("ftyp") -> "m4a"
+                text.startsWith("ID3") || (head[0].toInt() == 0xFF && (head[1].toInt() and 0xE0) == 0xE0) -> "mp3"
+                else -> "m4a"
+            }
+        }
+    }.getOrDefault("m4a")
 
     private fun start_download() {
         // 使用独立 IO 任务：不同语音可并行保存；同一地址的重复触发已由 downloading 拦截

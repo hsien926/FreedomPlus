@@ -77,7 +77,10 @@ class HCommentAudio : BaseHook() {
 
         /** 语音气泡方法 hooks 是否已挂载（进程级幂等；xpler 在父类构造阶段回调 onInit，
          *  实例字段此时尚未初始化，因此幂等标志必须放在 companion） */
-        private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** AudioPlayer 引擎实例（语音播放器）：下载时可查 getCurrentPlayPath 直取宿主缓存文件 */
+    private var audio_player_engine: java.lang.ref.WeakReference<Any>? = null
+
+    private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
 
         /** 抽屉扫描器是否已注册（进程级幂等） */
         private val scanner_installed = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -156,10 +159,32 @@ class HCommentAudio : BaseHook() {
             KLogCat.tagW(TAG, "TTVideoEngine 未找到, 语音地址采集降级")
             return
         }
-        // 逐个重载挂载：41.3.0 实测存在只命中部分重载的情况，
-        // 只挂第一个会让「引擎喂了 vid 但没记录」。
+        // a) AudioPlayer 实例捕获：41.3.0 语音由 tag 为 "AudioPlayer" 的引擎实例播放，
+        //    直链经 TTNet DataLoader 原生通道进入（Java 层拿不到 http URL），
+        //    下载时在该实例上查 getCurrentPlayPath 可直取宿主缓存文件（.mdl 即完整音频）。
+        runCatching {
+            val setTag = engineClazz.declaredMethods.firstOrNull {
+                it.name == "setTag" && it.parameterTypes.size == 1 && it.parameterTypes[0] == String::class.java
+            }
+            if (setTag != null) {
+                lparam.hookClass(engineClazz).method(setTag) {
+                    onBefore {
+                        hookBlockRunning(this) {
+                            if (args.firstOrNull() == "AudioPlayer") {
+                                val instance = thisObject ?: return@hookBlockRunning
+                                audio_player_engine = java.lang.ref.WeakReference(instance)
+                                KLogCat.tagI(TAG, "已捕获 AudioPlayer 引擎实例")
+                            }
+                        }.onFailure { XplerLog.e(it) }
+                    }
+                }
+            }
+        }.onFailure { XplerLog.e(it) }
+
+        // b) String 首参方法全量挂载（含 setVideoID / setDirectURL / setLocalURL 全部重载）：
+        //    http 参数按点播窗口归属（老版本换流路径），其余记入 vid 白名单。
         val engine_methods = engineClazz.declaredMethods.filter {
-            it.name in setOf("setVideoID", "setVideoId", "setDirectURL", "setDirectUrl", "setLocalURL")
+            it.parameterTypes.firstOrNull() == String::class.java
         }
         for (target in engine_methods) {
             runCatching {
@@ -179,8 +204,42 @@ class HCommentAudio : BaseHook() {
         }
         KLogCat.tagI(TAG, "引擎 hook 挂载数=${engine_methods.size}")
 
-        // 媒体层兜底：评论语音不一定走 TTVideoEngine（41.3.0 实测该类不回调），
-        // 播放器拿到的直链在这里被捕获，并按「最近点播的 vid」归属。
+        // c) 点播路径记录：AudioPlayer 引擎 start/play 后查 getCurrentPlayPath，
+        //    归属到当前点播的 vid（播放文件即宿主 cachev2 下的缓存，可直接复制保存）。
+        runCatching {
+            val start_methods = engineClazz.declaredMethods.filter {
+                it.name in setOf("start", "play", "prepare") && it.parameterTypes.isEmpty()
+            }
+            for (target in start_methods) {
+                runCatching {
+                    lparam.hookClass(engineClazz).method(target) {
+                        onBefore {
+                            hookBlockRunning(this) {
+                                val vid = AudioUrlCache.peekPendingVid() ?: return@hookBlockRunning
+                                val engine = thisObject ?: return@hookBlockRunning
+                                // 只认 AudioPlayer 实例：feed 视频引擎的 start 不能污染映射
+                                if (engine !== audio_player_engine?.get()) return@hookBlockRunning
+                                val handler = android.os.Handler(android.os.Looper.getMainLooper())
+                                handler.postDelayed({
+                                    runCatching {
+                                        val path = engine.javaClass
+                                            .getMethod("getCurrentPlayPath")
+                                            .invoke(engine) as? String
+                                        path ?: return@runCatching
+                                        val file = java.io.File(path)
+                                        if (file.exists() && file.length() > 1024) {
+                                            AudioUrlCache.putFilePath(vid, path)
+                                        }
+                                    }
+                                }, 800L)
+                            }.onFailure { XplerLog.e(it) }
+                        }
+                    }
+                }.onFailure { XplerLog.e(it) }
+            }
+        }.onFailure { XplerLog.e(it) }
+
+        // 媒体层兜底：老版本评论语音走 MediaPlayer 时在此捕获直链，按「最近点播的 vid」归属。
         runCatching {
             val mediaPlayer = android.media.MediaPlayer::class.java
             for (target in mediaPlayer.declaredMethods.filter { it.name == "setDataSource" }) {
@@ -279,8 +338,8 @@ class HCommentAudio : BaseHook() {
                             val vid = read_vid(audio) ?: return@hookBlockRunning
 
                             audioVids[view] = vid
-                            // 41.x 的语音数据里可能直接带直链（部分版本服务端下发），
-                            // 有就直接缓存，不必等播放换流。
+                            // 41.x 的语音数据自带 VOD 换流结果 JSON（video_list.main_url 直链），
+                            // 绑定即缓存，无需先播放。
                             cache_struct_url(vid, audio)
                             KLogCat.tagI(TAG, "语音已绑定 vid=$vid")
                             XplerLog.i("[HCommentAudio] 语音已绑定 vid=$vid")
@@ -296,6 +355,7 @@ class HCommentAudio : BaseHook() {
         XplerLog.i("[HCommentAudio] 语音气泡 hooks 挂载数=$hooked")
         view_hooks_mounted.set(true)
     }
+
 
     /** 长按判定：DOWN 记录，UP 时按系统长按阈值 + 触摸位移过滤滚动/进度拖动；命中后消费事件，避免原生长按菜单同时弹出 */
     private fun handle_touch(params: MethodParam, view: View, motion: MotionEvent) {
@@ -313,6 +373,7 @@ class HCommentAudio : BaseHook() {
                     // 轻点 = 原生播放：记下 vid，20s 内媒体层拿到的直链归它
                     if (elapsed < LONG_PRESS_TIME && dx <= slop && dy <= slop) {
                         AudioUrlCache.markPlayRequest(audioVids[view])
+
                     }
                     return
                 }
@@ -364,18 +425,15 @@ class HCommentAudio : BaseHook() {
     }
 
     /**
-     * 语音数据结构里若直接带直链（部分版本服务端下发 url），绑定即缓存，
-     * 不再依赖「先播放一次」。
+     * 解析语音数据自带的换流结果并缓存直链。
+     *
+     * 41.3.0 起服务端在评论数据里直接下发 VOD 换流 JSON（字段形态：
+     * \`{"status":10,...,"video_id":"v0d43...","video_list":[{"main_url":"https://...",
+     * "backup_url":"https://...","video_meta":{"vtype":"m4a",...}}]}\`），
+     * **绑定即有，无需先播放**。老版本无此 JSON 时保持空缓存，走原「先播放」链路。
      */
     private fun cache_struct_url(vid: String, audio: Any) {
-        val url = runCatching {
-            audio.javaClass.declaredMethods
-                .filter { it.parameterTypes.isEmpty() && it.returnType == String::class.java }
-                .mapNotNull { m ->
-                    runCatching { m.invoke(audio) as? String }.getOrNull()
-                }
-                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
-        }.getOrNull() ?: runCatching {
+        val content = runCatching {
             audio.javaClass.declaredFields
                 .filter { it.type == String::class.java && !java.lang.reflect.Modifier.isStatic(it.modifiers) }
                 .mapNotNull { f ->
@@ -384,13 +442,18 @@ class HCommentAudio : BaseHook() {
                         f.get(audio) as? String
                     }.getOrNull()
                 }
-                .firstOrNull { it.startsWith("http://") || it.startsWith("https://") }
-        }.getOrNull()
+                .firstOrNull { it.contains("\"video_list\"") }
+        }.getOrNull() ?: return
 
-        if (url != null) {
-            AudioUrlCache.putUrl(vid, url)
-            XplerLog.i("[HCommentAudio] 语音数据自带直链已缓存 vid=$vid")
-        }
+        val url = runCatching {
+            val obj = org.json.JSONObject(content)
+            val first = obj.optJSONArray("video_list")?.optJSONObject(0)
+            first?.optString("main_url")?.takeIf { it.startsWith("http") }
+                ?: first?.optString("backup_url")?.takeIf { it.startsWith("http") }
+        }.getOrNull() ?: return
+
+        AudioUrlCache.putUrl(vid, url)
+        XplerLog.i("[HCommentAudio] 换流直链已缓存 vid=$vid")
     }
 
     /** 在语音气泡（FrameLayout 容器）右缘注入下载图标徽章 */
@@ -1225,22 +1288,96 @@ class HCommentAudio : BaseHook() {
 
     /** 触发保存：无缓存地址时短暂等待换流结果，仍未命中则引导先播放一次 */
     private fun start_download(view: View, vid: String) {
+
+        // 三层解析：直链 → 已记录的本地缓存文件 → 引擎当前播放文件
         val url = AudioUrlCache.getUrl(vid)
-        if (url == null) {
-            // 面板出现通常早于语音换流完成，800ms 后再查一次，覆盖预加载稍晚的场景
-            handler.postDelayed({
-                val retryUrl = AudioUrlCache.getUrl(vid)
-                if (retryUrl == null) {
-                    XplerLog.i("[HCommentAudio] 缓存未命中, 引导先播放 vid=$vid")
-                    showToast(view.context, "请先播放一次该语音, 再保存")
-                } else {
-                    do_download(view, vid, retryUrl)
-                }
-            }, 800L)
+        if (url != null) {
+            do_download(view, vid, url)
             return
         }
-        do_download(view, vid, url)
+        val cached = AudioUrlCache.getFilePath(vid)
+        if (cached != null) {
+            save_local_file(view, vid, cached)
+            return
+        }
+        // 面板出现通常早于语音换流完成，800ms 后再查一次，覆盖预加载稍晚的场景
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        handler.postDelayed({
+            runCatching {
+                val retryUrl = AudioUrlCache.getUrl(vid)
+                if (retryUrl != null) {
+                    do_download(view, vid, retryUrl)
+                    return@runCatching
+                }
+                val retryFile = AudioUrlCache.getFilePath(vid)
+                    ?: current_play_cache_file()
+                    ?: newest_audio_cache_file(vid)
+                if (retryFile != null) {
+                    save_local_file(view, vid, retryFile)
+                    return@runCatching
+                }
+                XplerLog.i("[HCommentAudio] 缓存未命中, 引导先播放 vid=$vid")
+                showToast(view.context, "请先播放一次该语音, 再保存")
+            }.onFailure {
+                XplerLog.e(it)
+                showToast(view.context, "保存语音失败: ${it.message ?: "未知错误"}")
+            }
+        }, 800L)
     }
+
+    /** 本地缓存直取：宿主已下载完成的语音（.mdl 即完整音频容器）直接复制保存 */
+    private fun save_local_file(view: View, vid: String, path: String) {
+        XplerLog.i("[HCommentAudio] 本地缓存直取 vid=$vid")
+        SaveAudioLogic(this, view.context, "cache:$vid", "voice_${System.currentTimeMillis() / 1000}", sourceFile = java.io.File(path))
+    }
+
+    /** AudioPlayer 引擎当前播放的缓存文件；限最近 10 分钟内修改，避免取到久远的其它语音 */
+    private fun current_play_cache_file(): String? {
+        val engine = audio_player_engine?.get() ?: return null
+        val path = runCatching {
+            engine.javaClass.getMethod("getCurrentPlayPath").invoke(engine) as? String
+        }.getOrNull() ?: return null
+        val file = java.io.File(path)
+        if (!file.exists() || file.length() < 1024) return null
+        if (System.currentTimeMillis() - file.lastModified() > 10 * 60_000L) return null
+        return path
+    }
+
+    /**
+     * 宿主媒体缓存直取（41.3.0 终极兜底）。
+     *
+     * 语音播放完全走 TTNet 原生通道（Java 层拿不到 URL，引擎/播放器方法零回调），
+     * 但音频字节首次播放时完整落在 \`cache/cachev2/<32位哈希>.mdl`（内容即 m4a/mp3
+     * 容器，复播直接复用不再写盘）。这里扫描缓存中的音频容器，按修改时间取最新：
+     * 「点播 → 下载」场景里它就是刚点播的这条语音。仅在点播 vid 与当前下载 vid
+     * 一致时启用，避免把其它语音的缓存张冠李戴。
+     */
+    private fun newest_audio_cache_file(vid: String): String? {
+        // 归属守卫：最近一次点播的必须是当前下载的这条语音
+        if (AudioUrlCache.peekPendingVid() != vid) return null
+        val app = DouYinMain.hostApplication ?: return null
+        val cacheDir = runCatching { java.io.File(app.cacheDir, "cachev2") }.getOrNull()
+        if (cacheDir?.isDirectory != true) return null
+        val candidates = cacheDir.listFiles { file -> file.name.endsWith(".mdl") }
+            ?.filter { it.length() > 1024 && is_audio_container(it) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return null
+        val hit = candidates.firstOrNull() ?: return null
+        return hit.absolutePath
+    }
+
+    /** 音频容器嗅探：M4A（ftyp 在第 4 字节）/ MP3（ID3 或帧同步） */
+    private fun is_audio_container(file: java.io.File): Boolean = runCatching {
+        file.inputStream().use { ins ->
+            val head = ByteArray(16)
+            val n = ins.read(head)
+            if (n < 8) return@runCatching false
+            val text = String(head, 0, n, Charsets.ISO_8859_1)
+            text.regionMatches(4, "ftyp", 0, 4) ||
+                text.startsWith("ID3") ||
+                (head[0].toInt() == 0xFF && (head[1].toInt() and 0xE0) == 0xE0)
+        }
+    }.getOrDefault(false)
 
     private fun do_download(view: View, vid: String, url: String) {
         XplerLog.i("[HCommentAudio] 开始保存 vid=$vid")

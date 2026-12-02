@@ -2,24 +2,30 @@
 package io.github.fplus.core.helper
 
 import com.freegang.ktutils.log.KLogCat
+import java.io.File
 
 /**
  * 评论区语音下载的数据缓存层。
  *
- * 抖音评论语音（CommentAudioStruct）里只有 `vid`，没有直链；真实地址要在
- * TTVideoEngine 为 vid 换流（VOD GetPlayInfo）之后才出现。因此这里维护：
- *  1. [knownVids]：所有「引擎被明确喂过的 vid」（来自 setVideoID hook 与换流模型自身），
- *     作为 vid 候选的准入白名单，避免把解密种子之类的字符串误认成 vid；
- *  2. [urlMap]：vid → 直链 的 LRU 缓存（容量 [MAX_SIZE]），换流完成后写入，
- *     下载时按 vid 命中；未命中说明该语音尚未被播放/预取过，提示用户先播放一次。
+ * 41.3.0 的语音直链不走 TTVideoEngine 换流，而是宿主经 TTNet DataLoader 按
+ * 缓存键原生拉取（Java 层拿不到 http URL），播放完成的音频完整落在宿主
+ * 宿主 cache 目录 cachev2 下的 .mdl 文件（内容即 m4a 容器）。因此这里维护三层缓存：
+ *  1. [urlMap]：vid → 直链（引擎 `setDirectURL` / 媒体层 `MediaPlayer.setDataSource`
+ *     捕获，老版本可用）；
+ *  2. [fileMap]：vid → 本地缓存文件路径（语音点播时从引擎 `getCurrentPlayPath`
+ *     记录，下载时直接复制，无需网络）；
+ *  3. [knownVids]：引擎被明确喂过的 vid 白名单，供换流模型候选准入。
  *
- * 所有方法都加锁：换流结果与 UI 点击可能来自不同线程。
+ * 所有方法都加锁：采集回调与 UI 点击可能来自不同线程。
  */
 object AudioUrlCache {
     private const val TAG = "HCommentAudio"
 
-    /** 缓存上限：一条语音直链约几百字节，64 条远小于评论面板一次会话的语音数 */
+    /** 直链缓存上限：一条直链约几百字节，64 条远小于评论面板一次会话的语音数 */
     private const val MAX_SIZE = 64
+
+    /** 文件路径缓存上限：一条路径几十字节 */
+    private const val MAX_FILE_SIZE = 16
 
     /** 判定 vid 的最短长度（抖音 vid 形如 v0d00fg10000cxxxxxx，实际长度远大于 12） */
     private const val MIN_VID_LENGTH = 12
@@ -31,6 +37,13 @@ object AudioUrlCache {
     private val urlMap = object : LinkedHashMap<String, String>(16, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>): Boolean {
             return size > MAX_SIZE
+        }
+    }
+
+    /** vid → 本地缓存文件路径 LRU（语音点播时记录的引擎播放文件） */
+    private val fileMap = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>): Boolean {
+            return size > MAX_FILE_SIZE
         }
     }
 
@@ -65,6 +78,21 @@ object AudioUrlCache {
         KLogCat.tagI(TAG, "语音地址已缓存(媒体层) vid=$vid")
         return true
     }
+
+    /** 是否处于点播窗口内（候选 URL 归属判定） */
+    @Synchronized
+    fun inPendingWindow(): Boolean {
+        val vid = pendingVid ?: return false
+        return android.os.SystemClock.elapsedRealtime() - pendingAt <= PLAY_WINDOW_MS
+    }
+
+    /** 当前点播的 vid（播放器 start 时机记录播放文件路径用） */
+    @Synchronized
+    fun peekPendingVid(): String? = pendingVid
+
+    /** 当前点播 vid 对应的时间戳（毫秒，elapsedRealtime）；无点播返回 0 */
+    @Synchronized
+    fun peekPendingAt(): Long = if (pendingVid != null) pendingAt else 0L
 
     /** 记录引擎收到的 vid（TTVideoEngine.setVideoID hook 调用） */
     @Synchronized
@@ -106,5 +134,20 @@ object AudioUrlCache {
     @Synchronized
     fun getUrl(vid: String): String? {
         return urlMap[vid]
+    }
+
+    /** 语音点播时记录引擎播放文件路径（vid → 本地缓存文件） */
+    @Synchronized
+    fun putFilePath(vid: String?, path: String) {
+        if (vid.isNullOrBlank() || path.isBlank()) return
+        fileMap[vid] = path
+        KLogCat.tagI(TAG, "语音缓存文件已记录 vid=$vid")
+    }
+
+    /** 按 vid 取本地缓存文件；文件已被宿主清理时视为未命中 */
+    @Synchronized
+    fun getFilePath(vid: String): String? {
+        val path = fileMap[vid] ?: return null
+        return if (File(path).exists()) path else null
     }
 }
