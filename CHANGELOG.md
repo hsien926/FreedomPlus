@@ -2,6 +2,7 @@
 
 ## 1.5.1 / 151
 
+- 修复「模块设置」入口：从模块 App 点模块设置时可能落到抖音「关于」页或没反应。三处补齐——(1) stub 实例化增加框架级 `Instrumentation.newActivity` 兜底与 `pending` 记录，代理被宿主重写时不再露出 stub；(2) 跳转同时处理 `onNewIntent`，已在运行的 MainActivity 也能进设置；(3) 核心初始化阶段提前挂跳转 Hook，抖音被冷启动时同样生效。`ModuleSettingHelper.handleLaunchExtra` 统一入口，靠消费 `startModuleSetting` 标记保证只跳一次。
 - 迁移到 libxposed 现代 API 102（`io.github.libxposed:api:102.0.0`，`compileOnly`）：入口改为 `XposedModule` + `META-INF/xposed/{java_init.list,module.prop,scope.list}`，移除 `assets/xposed_init` 与旧 xposed 元数据；新增内部适配层 `io.github.xpler.xapi`，按旧 `XC_MethodHook` / `XposedHelpers` 语义实现，业务 Hook 代码零改写。要求支持 API 101+ 的框架（LSPosed 1.9+ 现代 API / Vector 2.x）。真机 225 个 Hook 安装 0 失败；R8 需要 `-keep class io.github.xpler.xapi.**`，否则 `Hooker.intercept` 被改名导致 Hook 静默失效。详见 [迁移说明](<docs/迁移-libxposed-102.md>)。
 - 新增评论区语音消息下载：语音气泡右缘新增下载图标点击保存，长按语音气泡也可直接保存；直链来自引擎为该语音 vid 换流后的缓存，未播放过的语音提示先播放一次；保存位置与背景音乐一致（`Download/Freedom/audio`），扩展名跟随直链（m4a/mp4 等），重复点击有进行中保护，成功/失败均 Toast 并刷新媒体库；地址缓存容量上限 64 条。语音数据定位兼容未混淆类名与 DexKit 特征（`setTag("CommentAudioView")` + `CommentAudioStruct` 字段）双路，定位失败时功能整体跳过。
 - 新增 41.3.0 适配：包内适配列表加入 41.3.0；DexKit 缓存版本升到 34（新增 commentCellAudioView / videoModel 两条定位）。
