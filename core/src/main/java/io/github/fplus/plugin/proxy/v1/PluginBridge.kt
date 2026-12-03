@@ -69,8 +69,10 @@ object PluginBridge {
             )
             XposedBridge.hookMethod(method, object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
+                    val className = param.args.getOrNull(1) as? String ?: return
                     val intent = param.args.getOrNull(2) as? Intent ?: return
-                    val activity = PluginInstrumentation.resolvePluginActivity(intent) ?: return
+                    val stub = stub_activity ?: return
+                    val activity = PluginInstrumentation.resolvePluginActivity(intent, className, stub) ?: return
                     param.result = activity
                 }
             })
@@ -115,6 +117,9 @@ object PluginBridge {
             if (sPackageManager !== mounted_package_manager) {
                 hookPackageManager(application, stub)
             }
+        }.onFailure {
+            // 反射重挂失败不能静默：这正是「设置页退化成 About 页」需要定位的场景
+            XplerLog.e("plugin: ensureHooked 重挂失败 ${it.javaClass.name}: ${it.message}")
         }
     }
 
