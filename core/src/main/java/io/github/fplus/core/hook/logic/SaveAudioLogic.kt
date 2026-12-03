@@ -62,30 +62,50 @@ class SaveAudioLogic(
                 // 默认保存路径: `/外置存储器/Download/Freedom/audio`，与视频/图片/音乐保持同一套目录逻辑
                 val parentPath = ConfigV1.getFreedomDir(context).child("audio").need()
 
-                // 扩展名跟随直链（评论语音实际是 AAC/m4a/mp4 容器，写死 mp3 会导致部分播放器识别异常）
-                val ext = Regex("\\.(mp3|m4a|mp4|aac)(\\?|$)").find(url)?.groupValues?.get(1) ?: "m4a"
-
-                // 构建保存文件名
                 hook.showToast(context, "保存语音, 请稍后..")
-                val targetFile = File(parentPath, "${filename}.${ext}")
 
                 var resultFile: File? = null
                 var lastError: Throwable? = null
-                // 失败重试：网络抖动/短链偶发失败时按退避间隔重试；KHttpUtils 内部会清理不完整文件
-                for (attempt in 0..MAX_RETRY) {
+                var failedTarget: File? = null
+
+                val source = sourceFile
+                if (source != null) {
+                    // 本地缓存直取：宿主缓存文件（.mdl）即完整音频容器，
+                    // 按文件头嗅探扩展名后直接复制，不经过网络
+                    val ext = detect_ext(source)
+                    val target = File(parentPath, "${filename}.${ext}")
                     runCatching {
-                        KHttpUtils.download(sourceUrl = url, file = targetFile)
+                        // 与 KHttpUtils.download 行为一致：不覆盖已有目标，同名冲突视为失败
+                        source.copyTo(target, overwrite = false)
                     }.onSuccess {
-                        resultFile = it
+                        resultFile = target
                     }.onFailure {
                         lastError = it
                         XplerLog.e(it)
                     }
-                    if (resultFile != null) break
-                    if (attempt < MAX_RETRY) {
-                        // 1s / 2s 退避，给网络恢复留出时间
-                        Thread.sleep(1000L * (attempt + 1))
+                    if (resultFile == null) failedTarget = target
+                } else {
+                    // 扩展名跟随直链（评论语音实际是 AAC/m4a/mp4 容器，写死 mp3 会导致部分播放器识别异常）
+                    val ext = Regex("\\.(mp3|m4a|mp4|aac)(\\?|$)").find(url)?.groupValues?.get(1) ?: "m4a"
+                    val target = File(parentPath, "${filename}.${ext}")
+
+                    // 失败重试：网络抖动/短链偶发失败时按退避间隔重试；KHttpUtils 内部会清理不完整文件
+                    for (attempt in 0..MAX_RETRY) {
+                        runCatching {
+                            KHttpUtils.download(sourceUrl = url, file = target)
+                        }.onSuccess {
+                            resultFile = it
+                        }.onFailure {
+                            lastError = it
+                            XplerLog.e(it)
+                        }
+                        if (resultFile != null) break
+                        if (attempt < MAX_RETRY) {
+                            // 1s / 2s 退避，给网络恢复留出时间
+                            Thread.sleep(1000L * (attempt + 1))
+                        }
                     }
+                    if (resultFile == null) failedTarget = target
                 }
 
                 if (resultFile != null) {
@@ -94,10 +114,16 @@ class SaveAudioLogic(
                     if (config.vibrate) hook.vibrate(context, 5L)
                 } else {
                     // 双保险：失败后清理可能残留的不完整文件，避免占用本地空间
-                    runCatching { if (targetFile.exists()) targetFile.delete() }
-                    XplerLog.e("[SaveAudioLogic] 语音保存失败, attempts=${MAX_RETRY + 1}, last=${lastError?.message}")
-                    hook.showToast(context, "保存失败, 请检查网络后重试")
+                    runCatching { failedTarget?.takeIf { it.exists() }?.delete() }
+                    XplerLog.e("[SaveAudioLogic] 语音保存失败, last=${lastError?.message}")
+                    if (source != null) {
+                        // 缓存直取失败与网络无关，提示语不误导用户排查网络
+                        hook.showToast(context, "保存语音失败: ${lastError?.message ?: "未知错误"}")
+                    } else {
+                        hook.showToast(context, "保存失败, 请检查网络后重试")
+                    }
                 }
+
             } catch (e: Exception) {
                 XplerLog.e(e)
                 hook.showToast(context, "保存语音失败: ${e.message ?: "未知错误"}")

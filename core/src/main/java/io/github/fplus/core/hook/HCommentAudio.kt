@@ -31,21 +31,22 @@ import java.util.WeakHashMap
  * 评论区语音消息下载入口。
  *
  * ## 背景
- * 评论语音（CommentAudioStruct）里只有 `vid`，没有直链；真实地址要等 TTVideoEngine
- * 为 vid 换流之后才出现在内存里。因此本 Hook 分两条线：
+ * 评论语音（CommentAudioStruct）在 41.3.0 起自带 VOD 换流 JSON，绑定气泡时即可解析
+ * 出直链（`video_list[0].main_url`），无需先播放；更早版本只有 `vid`，直链要等
+ * TTVideoEngine 为 vid 换流之后才出现在内存里。实现按「绑定解析主线 + 换流采集兜底」组织：
  *
- * 1. **地址采集**：勾住 `TTVideoEngine.setVideoID` 记录引擎收到的 vid；
- *    再勾住 `com.ss.ttvideoengine.model.VideoModel` 的全部方法，从返回值里
- *    按「内容」识别 vid 与 http 直链（41.3.0 该类方法名已混淆，按名匹配不可靠），
- *    在同一个模型实例上把两者关联成 vid → URL，写入 [AudioUrlCache]。
- *    播放与预取都会经过这条链路，因此「先播放一次再下载」即可命中。
- *
- * 2. **下载入口**：勾住语音气泡 `CommentCellAudioView`，绑定时从参数反射取
- *    vid、解析自带换流 JSON 的直链，并在气泡行右缘注入 [VoiceDownloadIconView]；
+ * 1. **下载入口（绑定解析主线）**：勾住语音气泡 `CommentCellAudioView`，绑定时从
+ *    参数反射取 vid、解析自带换流 JSON 的直链，并在气泡行右缘注入 [VoiceDownloadIconView]；
  *    点击图标或长按气泡（`dispatchTouchEvent` 长按判定）直接下载。
  *    41.3.0 起单元格还包含评论文本，图标经布局监听垂直对齐到气泡行，避免压到文本。
  *    （早期版本曾通过长按抽屉注入「保存语音」条目，已移除——气泡双入口
  *    （图标 / 长按）已稳定，抽屉注入存在布局偶然性且与原生交互重叠。）
+ *
+ * 2. **换流采集兜底**：勾住 `TTVideoEngine.setVideoID` 记录引擎收到的 vid；
+ *    再勾住 `com.ss.ttvideoengine.model.VideoModel` 的全部方法，从返回值里
+ *    按「内容」识别 vid 与 http 直链（41.3.0 该类方法名已混淆，按名匹配不可靠），
+ *    在同一个模型实例上把两者关联成 vid → URL，写入 [AudioUrlCache]。
+ *    播放与预取都会经过这条链路；绑定 JSON 缺失时按本线与宿主媒体缓存兜底。
  *
  * ## 版本适配策略
  * 类名按「未混淆直查 + DexKit 特征兜底」两路定位（见 DexkitBuilder）；绑定方法与
@@ -73,11 +74,15 @@ class HCommentAudio : BaseHook() {
 
         /** 语音气泡方法 hooks 是否已挂载（进程级幂等；xpler 在父类构造阶段回调 onInit，
          *  实例字段此时尚未初始化，因此幂等标志必须放在 companion） */
-    /** AudioPlayer 引擎实例（语音播放器）：下载时可查 getCurrentPlayPath 直取宿主缓存文件 */
-    private var audio_player_engine: java.lang.ref.WeakReference<Any>? = null
+        private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
 
-    private val view_hooks_mounted = java.util.concurrent.atomic.AtomicBoolean(false)
+        /** 2 秒补扫 ticker 是否已启动（进程级幂等；onInit 在父类构造期被调，不能依赖实例字段） */
+        private val sweep_ticker_started = java.util.concurrent.atomic.AtomicBoolean(false)
 
+        /** AudioPlayer 引擎实例（语音播放器）：下载时可查 getCurrentPlayPath 直取宿主缓存文件；
+         *  hook 回调线程写入、下载路径读取，标 @Volatile 保证跨线程可见 */
+        @Volatile
+        private var audio_player_engine: java.lang.ref.WeakReference<Any>? = null
     }
 
     private val config get() = ConfigV1.get()
@@ -139,8 +144,6 @@ class HCommentAudio : BaseHook() {
      * decor 布局；只靠 bind hook + 布局监听会漏挂（徽章时有时无）。
      * 这里每 2 秒扫一次当前前台窗口，发现没有按钮的气泡立即补上。
      */
-    private val sweep_ticker_started = java.util.concurrent.atomic.AtomicBoolean(false)
-
     private fun start_bubble_sweep_ticker() {
         if (!sweep_ticker_started.compareAndSet(false, true)) return
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -1123,7 +1126,7 @@ class HCommentAudio : BaseHook() {
     /** 本地缓存直取：宿主已下载完成的语音（.mdl 即完整音频容器）直接复制保存 */
     private fun save_local_file(view: View, vid: String, path: String) {
         XplerLog.i("[HCommentAudio] 本地缓存直取 vid=$vid")
-        SaveAudioLogic(this, view.context, "cache:$vid", "voice_${System.currentTimeMillis() / 1000}", sourceFile = java.io.File(path))
+        SaveAudioLogic(this, view.context, "cache:$vid", build_voice_filename(view, vid, null), sourceFile = java.io.File(path))
     }
 
     /** AudioPlayer 引擎当前播放的缓存文件；限最近 10 分钟内修改，避免取到久远的其它语音 */
