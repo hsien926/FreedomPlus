@@ -1,8 +1,8 @@
 package io.github.xpler.core.entity
 
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XC_MethodReplacement
-import de.robv.android.xposed.XposedHelpers
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XC_MethodReplacement
+import io.github.xpler.xapi.XposedHelpers
 import io.github.xpler.core.XplerHelper
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.proxy.LoadParam

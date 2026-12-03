@@ -1,23 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.VIBRATE" />
-    <application>
+    <!--
+        现代 API（libxposed 102）不再使用 xposedmodule / xposedscope / xposedminversion 等
+        旧元数据：作用域改由 META-INF/xposed/scope.list 声明，模块配置由
+        META-INF/xposed/module.prop 提供，模块说明改读 android:description。
+        入口由 META-INF/xposed/java_init.list 声明。
+    -->
+    <application android:description="@string/app_module_des">
         <provider
             android:name="io.github.fplus.core.config.HighRefreshProvider"
             android:authorities="${applicationId}.highrefresh"
             android:exported="true"
             android:grantUriPermissions="false" />
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="@string/app_module_des" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="82" />
     </application>
 </manifest>

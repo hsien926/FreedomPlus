@@ -14,6 +14,7 @@ import android.content.pm.PackageManager.PackageInfoFlags
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
+import android.os.Process
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.core.content.PermissionChecker
@@ -603,9 +604,17 @@ object KAppUtils {
 
     /**
      * 判断当前dalvik虚拟机是否64位
+     *
+     * Android 6.0+ 优先使用公开 API [Process.is64Bit]：Android 17 及部分厂商 ROM
+     * 会收紧隐藏 API，继续只依赖 `VMRuntime.is64Bit` 反射可能失败并误判为 32 位，
+     * 进而让模块加载错误 ABI 的原生库。低版本保留原反射实现作为兜底。
      */
     @JvmStatic
     fun is64BitDalvik(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // 公开 API 在正常 ROM 上不会抛异常；仍用 runCatching 兼容极少数定制 ROM。
+            runCatching { return Process.is64Bit() }
+        }
         try {
             val forName = Class.forName("dalvik.system.VMRuntime")
             val runtimeMethod = forName?.getDeclaredMethod("getRuntime")
@@ -616,7 +625,8 @@ object KAppUtils {
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        return false
+        // 最后兜底：按系统声明的 64 位 ABI 列表判断。
+        return Build.SUPPORTED_64_BIT_ABIS.isNotEmpty()
     }
 
     /**

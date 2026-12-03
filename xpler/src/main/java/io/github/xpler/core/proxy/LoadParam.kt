@@ -1,7 +1,7 @@
 package io.github.xpler.core.proxy
 
 import android.content.pm.ApplicationInfo
-import de.robv.android.xposed.callbacks.XC_LoadPackage
+import io.github.xpler.xapi.XC_LoadPackage
 import org.json.JSONObject
 
 class LoadParam private constructor(
@@ -16,7 +16,8 @@ class LoadParam private constructor(
     var processName: String
         get() = lpparam.processName
         set(value) {
-            lpparam.packageName = value
+            // 原实现误写 packageName，迁移后字段各自独立，这里按字段语义修正。
+            lpparam.processName = value
         }
 
     var classLoader: ClassLoader

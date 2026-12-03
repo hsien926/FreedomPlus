@@ -64,7 +64,7 @@ dependencies {
     //implementation(libs.okhttp3)
     //implementation libs.ss.ktx
 
-    compileOnly(libs.xposed.api)
+    compileOnly(libs.libxposed.api)
     compileOnly project(":aweme")
     implementation project(":xpler")
     implementation project(":webdav")

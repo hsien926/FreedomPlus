@@ -19,7 +19,7 @@ import android.util.DisplayMetrics
 import android.util.TypedValue
 import com.freegang.extension.findMethodInvoke
 import com.freegang.ktutils.log.KLogCat
-import de.robv.android.xposed.XposedHelpers
+import io.github.xpler.xapi.XposedHelpers
 import io.github.xpler.core.XplerHelper
 import io.github.xpler.core.XplerModule
 import java.io.InputStream

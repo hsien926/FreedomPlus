@@ -46,7 +46,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -127,7 +126,7 @@ class HomeActivity : ComponentActivity() {
 
         // view
         TopAppBar(
-            modifier = Modifier.padding(vertical = 24.dp),
+            modifier = Modifier.padding(vertical = 12.dp),
             elevation = 0.dp,
             backgroundColor = Themes.nowColors.colors.background,
         ) {
@@ -365,11 +364,12 @@ class HomeActivity : ComponentActivity() {
                         Text(
                             text = buildAnnotatedString {
                                 append("该操作将清空")
-                                withStyle(SpanStyle(Color.Red)) {
+                                // 警示语义色取主题 error 角色，深浅模式自动适配
+                                withStyle(SpanStyle(MaterialTheme.colors.error)) {
                                     append("下载目录")
                                 }
                                 append("包括下载的")
-                                withStyle(SpanStyle(Color.Red)) {
+                                withStyle(SpanStyle(MaterialTheme.colors.error)) {
                                     append("视频、图片、音频、表情等")
                                 }
                                 append(", 是否继续?")

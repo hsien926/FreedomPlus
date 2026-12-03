@@ -1,72 +1,68 @@
 # FreedomPlus
 
-**抖音功能增强模块 · Xposed / LSPosed · v1.4.0（versionCode 150）**
+**抖音功能增强模块 · Xposed / LSPosed · v1.6.0（versionCode 160）**
 
-[![版本](https://img.shields.io/badge/version-1.4.0-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)
-[![构建](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml)
+[![版本](https://img.shields.io/badge/version-1.6.0-blue)](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0)
+[![构建](https://github.com/LittleOrange-i/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/LittleOrange-i/FreedomPlus/actions/workflows/build.yml)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-green)](#环境与适配)
 [![许可](https://img.shields.io/badge/license-GPL--3.0-blue)](<LICENSE>)
 
 FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播放、手势调整、广告处理、定时退出、WebDAV 媒体上传及实验性高刷新率支持。
 
-**1.4.0 本次重点修复：展开评论后，长按首条评论复制时误打开模块设置。** 评论复制与视频设置入口现在按实际视图来源隔离，评论收起后仍可正常长按视频上半屏进入设置。
+**1.6.0 本次重点：** 迁移到 libxposed 现代 API 102（需要支持该 API 的框架，详见[迁移说明](<docs/迁移-libxposed-102.md>)）；修复「模块设置」入口落到抖音「关于」页的问题；新增语音气泡下载入口（右缘图标 / 长按气泡），41.3.0 起绑定即解析直链。
 
 本项目基于 [xiaodesetingyongzhanghao/FreedomPlus](https://github.com/xiaodesetingyongzhanghao/FreedomPlus) 二次修改维护。保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](<NOTICE.md>)。
 
-## 下载 v1.4.0
+## 下载 v1.6.0
 
-| 文件 | 用途 |
-|---|---|
-| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.4.0/FreedomPlus-1.4.0-release.apk) | 手机安装，沿用本维护线正式签名 |
-| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.4.0/FreedomPlus-1.4.0-source.zip) | 与版本标签对应的工程源码，不含密钥及本地环境配置 |
-| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.4.0/SHA256SUMS.txt) | 核对安装包、源码及配套发布文件 |
+正式 APK、完整源码 ZIP 与 SHA-256 校验文件随 [v1.6.0 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0) 发布；CI 产物仅用于测试，不作为安装包分发。
 
-[本版 Release](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0) · [最新版本](https://github.com/hsien926/FreedomPlus/releases/latest) · [发布说明](<docs/发布说明-v1.4.0.md>) · [更新日志](<CHANGELOG.md>) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
+[本版 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0) · [最新版本](https://github.com/LittleOrange-i/FreedomPlus/releases/latest) · [发布说明](<docs/发布说明-v1.6.0.md>) · [更新日志](<CHANGELOG.md>) · [问题反馈](https://github.com/LittleOrange-i/FreedomPlus/issues)
 
-> 本次公开版本为 **1.4.0 / 150**，不是早期的 **1.4.0 / 149**。版本代码保留 150，包含最新真机修订逻辑；同签名旧版可覆盖安装并保留配置。不同来源的签名包、Debug 包不能直接覆盖本维护线正式包。
+> 本次版本为 **1.6.0 / 160**。**框架要求有变化**：需要支持 libxposed 现代 API 101+ 的框架（LSPosed 1.9+ 现代 API / Vector 2.x），仅实现旧 Xposed API 的框架不再加载本模块。同签名旧版可覆盖安装并保留配置；不同来源的签名包、Debug 包不能直接覆盖本维护线正式包。
 
 ## 安装与启用
 
-1. 安装上方 **正式 APK**。已有同签名版本时直接覆盖安装，不需要清空抖音数据或模块配置。
-2. 在 LSPosed 中启用 FreedomPlus，勾选主抖音 **`com.ss.android.ugc.aweme`**。
+1. 从 Release 下载 **正式 APK** 并安装。已有同签名版本时直接覆盖安装，不需要清空抖音数据或模块配置。
+2. 在支持 libxposed 现代 API 的框架（LSPosed 1.9+ / Vector 2.x）中启用 FreedomPlus，勾选主抖音 **`com.ss.android.ugc.aweme`**。仅支持旧 Xposed API 的框架无法加载本模块。
 3. 打开一次 FreedomPlus，按设备系统版本授予保存媒体所需的文件 / 存储权限。
 4. **强制停止抖音，再重新打开**；仅从最近任务划掉应用不等于强制停止。
-5. 在首页视频的**上半屏中间区域长按**进入模块设置，避开左右边缘的长按快进区域。
-6. 按需开启下载、清爽模式、界面精简等功能。模块应用首页也提供设置跳转入口。
+5. 在首页视频的**上半屏中间区域长按**进入模块设置，避开左右边缘的长按快进区域；也可从模块应用首页的「模块设置」入口进入。
+6. 按需开启下载、清爽模式、界面精简等功能。
 
 **小米系统侧高刷：** 额外勾选 **电量与性能 `com.miui.powerkeeper`**，在模块设置中开启“解锁高刷新率（实验）”，重启抖音。首次追加系统作用域还需重载 PowerKeeper 主进程或重启设备；只重开抖音不会让已运行的 PowerKeeper 加载新 Hook。
 
 详细步骤见[安装与激活](<docs/安装与激活.md>)。“清空下载目录”操作会同时清除配置与下载内容，**不是升级步骤**。
 
-## 1.4.0 修复了什么
+## 1.6.0 变更了什么
 
-| 问题 | 当前处理 |
+| 变更 | 说明 |
 |---|---|
-| 评论行与视频区复用 `LongPressLayout`，局部坐标被误认成视频上半屏 | 只有实际视频 ViewHolder 父链内的触摸才能建立模块手势会话 |
-| 评论 `onViewCreated` 实际由父类声明，原 Hook 未绑定 | 沿继承链定位真实方法声明类，只处理目标评论 Fragment 实例 |
-| 评论收起后外层 `FrameLayout` 仍显示，导致视频入口被持续屏蔽 | 跟踪真正随评论隐藏的 `CommentNestedLayout`，实时判断可见性 |
-| 原生长按及延时回调可能越过当前触摸状态 | 绑定有效视频会话，并再次检查来源与评论面板状态 |
+| 迁移到 libxposed 现代 API 102 | 入口改为 `XposedModule` + `META-INF/xposed` 元数据；新增内部适配层，业务 Hook 逻辑零改写。**框架要求提升为 API 101+**，旧框架不再加载 |
+| 修复「模块设置」入口 | 从模块 App 点设置不再落到抖音「关于」页；冷启动、抖音已运行（`onNewIntent`）、插件代理被宿主重写三条路径全部兜住 |
+| 语音气泡下载入口 | 语音气泡右缘新增下载图标，点击或长按气泡即可保存；仅纯语音评论显示，带图/视频评论不显示 |
+| 适配抖音 41.3.0 语音直链 | 41.3.0 起评论数据自带换流 JSON，绑定即解析直链、无需先播放；直链缺失时按引擎路径记录与宿主媒体缓存兜底 |
+| 41.x 兼容 | 包内适配列表加入 41.3.0；修复 Vector 引擎下模块可能不启动（异步消息兑底入口） |
+| 界面与手势 | 全屏沉浸与底部导航控制、手势误触复确认、控制栏关键字过滤、评论列表扫描优化（继承自未发布的 1.5.x 修订，随本版一并发布） |
 
-**不改变长按时长、上下半屏与左右边缘阈值，不增加配置项、依赖或权限。** 已有媒体、界面、WebDAV、高刷及兼容代码保留。
+**不改变包名、既有配置与下载目录；不新增依赖或权限。**
 
 ### 验证范围
 
-修订逻辑在 **M2102K1C / Android 17 / 抖音 40.6.0（400601）** 上完成以下对照：
+本版核心改动在 **Android 11 / Vector v2.2 / 抖音 41.3.0** 真机上验证：
 
 | 用例 | 结果 |
 |---|---|
-| 半屏评论区首条评论：长按 → 原生复制 | 连续 10 次通过，未跳设置 |
-| 全屏评论区首条评论：长按 → 原生复制 | 连续 5 次通过，未跳设置 |
-| 收起评论后长按视频上半屏 | 正常打开模块设置 |
-| 视频下半屏与左右边缘长按 | 原生菜单保留，未误开设置 |
-| 核心 JVM 回归 | 199 项通过 |
-| Python APK 校验器回归 | 8 项通过 |
+| libxposed 102 迁移：宿主 Hook 挂载 | 225 个 Hook 安装 0 失败 |
+| 模块设置入口：冷启动 / 进程已热重复进入 | 均进入模块设置页，无重复跳转 |
+| Debug 与 R8 Release 双变体 | 均正常工作（R8 需保留适配层，详见迁移说明） |
+| 核心 JVM 回归 / Python APK 校验器回归 | 全部通过 |
 
-真机对照使用内部修订名 1.4.1 / 150，随后公开名称统一为 **1.4.0 / 150** 并重新构建、验签。正式 APK 的 DEX 与该真机验证包逐字节一致；名称统一后的包未另计一次手机安装验收。以上不扩展为所有机型、抖音版本或全部功能均已验证。
+语音气泡下载入口与直链解析已在真机可用；41.3.0 起绑定即解析直链，无需先播放；直链缺失时按本地缓存兜底，均未命中才提示先播放。以上不扩展为所有机型、抖音版本或全部功能均已验证，1.4.0 的历史验证记录见[发布说明](<docs/发布说明-v1.6.0.md>)与 Git 历史。
 
 ## 功能总览
 
-以下为当前保留的功能，不将继承功能全部算作 1.4.0 新增。部分功能依赖抖音内部版本，具体边界见[已知限制](<docs/已知限制.md>)。
+以下为当前保留的功能，不将继承功能全部算作 1.6.0 新增。部分功能依赖抖音内部版本，具体边界见[已知限制](<docs/已知限制.md>)。
 
 ### 媒体下载与保存
 
@@ -74,10 +70,10 @@ FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播�
 - 播放源提供 `Auto` / `H264` / `H265` 优先级，地址缺失时降级处理，不重新编码视频。
 - 自定义文件名、按创作者建目录；进度可在弹窗或通知栏显示。
 - 可启用“分享 → 复制链接”唤起下载选择。
-- 保存评论区图片 / 视频、表情包及相关表情，支持可选震动反馈与媒体库刷新。
+- 保存评论区图片 / 视频、语音消息、表情包及相关表情，支持可选震动反馈与媒体库刷新。
 - 部分 VVIC / HEIC 图文可使用宿主解码器转为 JPEG，转换依赖解码器可用性。
 
-默认目录为外置存储器 **`Download/Freedom`**，按视频、图片、音乐、表情等类型分类。语音评论保存尚未接入可触发入口。
+默认目录为外置存储器 **`Download/Freedom`**，按视频、图片、音乐、表情等类型分类；评论语音保存在 `audio` 子目录，与背景音乐同一逻辑。语音消息入口跟随「保存表情包/评论区媒体」开关：语音气泡右缘的下载图标点击保存，或长按语音气泡直接保存（仅纯语音评论显示）；41.3.0 起评论数据自带换流结果，绑定即得直链、**无需先播放**；保存文件名为 `昵称_voice_<时间戳>`；直链缺失的版本按播放器路径记录与宿主缓存直取兜底。
 
 ### 界面、清爽模式与沉浸播放
 
@@ -130,12 +126,13 @@ FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播�
 
 | 项目 | 说明 |
 |---|---|
-| 框架基准 | Root + LSPosed，以 64 位主抖音为基准 |
+| 框架基准 | Root + 支持 libxposed 现代 API 101+ 的框架（LSPosed 1.9+ 现代 API / Vector 2.x），以 64 位主抖音为基准；仅旧 Xposed API 的框架不再加载 |
 | 最低系统要求 | Android 7.0 / API 24；不代表每项功能均已在该版本测试 |
-| 本版评论修复真机版本 | 抖音 40.6.0（400601） |
-| 历史验证记录 | 31.7.1（310702）、31.7.2（310703）、38.6.0（380600），记录为预装包，不等同于商店正式版验证 |
-| 包内适配列表 | 28.x、29.x、30.0.0–30.3.0 中列出的版本及 40.6.0 |
+| 本版真机基准 | 抖音 41.4.0（410401），Vector v2.2 / Android 11 真机验证迁移、设置入口与语音下载 |
+| 历史验证记录 | 31.7.1（310702）、31.7.2（310703）、38.6.0（380600）、40.6.0（400601），记录为预装包，不等同于商店正式版验证 |
+| 包内适配列表 | 28.x、29.x、30.0.0–30.3.0 中列出的版本及 40.6.0、41.3.0、41.4.0 |
 | 40.x 兼容代码 | 保留 40.6.0 启动 / 下载适配与 40.8.0 PagerAdapter 数量失配修复，不是全功能回归承诺 |
+| 41.x 兼容代码 | 41.3.0 / 41.4.0 为真机基准版本：评论区已迁移 Compose/KMP，语音气泡仍为原生 `CommentCellAudioView`；模块初始化在 Vector 引擎下增加异步消息兑底 |
 | 系统侧高刷 | 小米 PowerKeeper 4.2.00；其它 ROM 未作完整验证 |
 | 极速版 / 火山版 | 保留加载规则，未完成完整验证，不使用主抖音共享系统高刷开关 |
 
@@ -145,7 +142,8 @@ FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播�
 
 - 信息流广告暂无真实投放下成功拦截的证据；部分小程序 / 小游戏广告入口随版本变化失效。
 - 40.6.0 的旧非广告过滤入口、底部整体控制栏、部分旧设置入口不可用；新双击链路仍需独立真机验收。
-- 消息防撤回为保留项；语音评论保存没有入口；暂存的“崩溃容错 / 去插件化”设置不在当前页面展示。
+- 消息防撤回为保留项；暂存的“崩溃容错 / 去插件化”设置不在当前页面展示。
+- 评论语音下载：41.3.0 起直链在评论绑定时即可解析（自带换流 JSON），无需先播放；老版本依赖播放/预取捕获，均未命中时提示先播放；不重新编码音频。下载入口仅纯语音评论显示。
 - 高刷不保证所有 ROM、源视频或重启持久性；直接 native 帧率请求不在新增保证范围内。
 
 详细归因与日志方式见[已知限制](<docs/已知限制.md>)。
@@ -165,7 +163,7 @@ FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播�
 工具链：**JDK 17 · Android SDK 34 · Gradle Wrapper 8.9**。`ktutils` 与 `xpler` 是已纳入仓库的普通目录，无需初始化 Git 子模块。
 
 ```bash
-git clone --branch v1.4.0 --depth 1 https://github.com/hsien926/FreedomPlus.git
+git clone --depth 1 https://github.com/LittleOrange-i/FreedomPlus.git
 cd FreedomPlus
 ./gradlew :core:testDebugUnitTest :app:assembleDebug
 ```
@@ -178,25 +176,17 @@ Windows 在项目根目录使用：
 
 Release 构建需自行提供签名配置；仓库与源码 ZIP 不含签名密钥、口令或本地 SDK 配置。CI 只运行测试、编译 Debug 与未签名 Release，**不使用正式密钥，不自动发布安装包**。自己的签名不能直接覆盖官方 Release。
 
-环境、产物及签名配置见[构建指南](<docs/构建.md>)。199 项核心回归与 8 项 Python 校验测试的通过，不替代完整 Lint 或逐机型真机验证。
+环境、产物及签名配置见[构建指南](<docs/构建.md>)。核心 JVM 回归与 Python 校验器回归的通过，不替代完整 Lint 或逐机型真机验证。
 
 ## 校验与反馈
 
-包名：`io.github.fplus` · 版本资产：`1.4.0-150`。
-
-正式 APK SHA-256：
-
-```text
-f653cc0ec6ce1f65ee2202542b9604a263c7e0ef56736e1ff44864178e36ae1f
-```
-
-正式签名证书 SHA-256：
+包名：`io.github.fplus` · 版本资产：`1.6.0-160`。每个版本安装包的 SHA-256 以 Release 附带的校验文件为准；正式签名证书沿用的本维护线密钥，证书 SHA-256：
 
 ```text
 d95f4b5986005e90e98a074ac4c918ccd63af338202bbfd81d8e0607b67d8874
 ```
 
-完整源码、相对上一主线提交的补丁、配套 R8 映射和校验文件放在[本版 Release](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。反馈时在 [Issues](https://github.com/hsien926/FreedomPlus/issues) 提供设备 / 系统版本、抖音版本、作用域、功能开关、复现步骤及必要的脱敏日志。
+完整源码、相对上一版本的补丁、配套 R8 映射和校验文件放在[本版 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0)。反馈时在 [Issues](https://github.com/LittleOrange-i/FreedomPlus/issues) 提供设备 / 系统版本、抖音版本、Xposed 框架及版本、作用域、功能开关、复现步骤及必要的脱敏日志。
 
 ## 来源与许可
 

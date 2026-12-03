@@ -21,12 +21,19 @@ object KStorageUtils {
      */
     @JvmStatic
     fun getStoragePath(context: Context): String {
-        var externalFilesDir = context.getExternalFilesDir(null) ?: return ""
-        do {
-            externalFilesDir = externalFilesDir.parentFile ?: return ""
-        } while (externalFilesDir.absolutePath.contains("/Android"))
+        // 部分厂商 ROM（ColorOS 等）在存储未挂载或媒体卷异常时会返回 null。
+        // 回退到应用私有目录，避免返回空串后相对路径写到进程工作目录导致保存失败。
+        var dir: File = context.getExternalFilesDir(null)
+            ?: return context.filesDir.absolutePath.plus("/")
+        // 增加层级上限，避免异常 ROM 返回非标准路径时死循环。
+        var depth = 0
+        while (true) {
+            dir = dir.parentFile ?: return context.filesDir.absolutePath.plus("/")
+            depth++
+            if (!dir.absolutePath.contains("/Android") || depth >= 16) break
+        }
 
-        return externalFilesDir.absolutePath.plus("/")
+        return dir.absolutePath.plus("/")
     }
 
     /**

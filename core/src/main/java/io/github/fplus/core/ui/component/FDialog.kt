@@ -29,7 +29,7 @@ import io.github.fplus.core.ui.asDp
 ///
 @Composable
 fun FMessageDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: String,
     cancel: String = "cancel",
     confirm: String = "confirm",
@@ -59,7 +59,7 @@ fun FMessageDialog(
 
 @Composable
 fun FMessageDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: @Composable () -> Unit,
     cancel: String = "cancel",
     confirm: String = "confirm",
@@ -129,7 +129,7 @@ fun FMessageDialog(
 ///
 @Composable
 fun FWaitingMessageDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: String,
     cancel: String = "cancel",
     confirm: String = "confirm",
@@ -161,7 +161,7 @@ fun FWaitingMessageDialog(
 
 @Composable
 fun FWaitingMessageDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: @Composable () -> Unit,
     cancel: String = "cancel",
     confirm: String = "confirm",
@@ -244,7 +244,7 @@ fun FWaitingMessageDialog(
 ///
 @Composable
 fun FCountDownMessageDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: String,
     cancel: String = "cancel",
     confirm: String = "confirm",
@@ -277,7 +277,7 @@ fun FCountDownMessageDialog(
 
 @Composable
 fun FCountDownMessageDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: @Composable () -> Unit,
     cancel: String = "cancel",
     confirm: String = "confirm",
@@ -364,7 +364,7 @@ fun FCountDownMessageDialog(
 
 @Composable
 fun FContentDialog(
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     title: @Composable () -> Unit,
     actions: @Composable () -> Unit,
     content: @Composable () -> Unit,
@@ -389,7 +389,7 @@ fun FContentDialog(
 @Composable
 fun FDialog(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 24.dp),
     content: @Composable () -> Unit,
 ) {

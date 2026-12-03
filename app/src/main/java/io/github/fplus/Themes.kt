@@ -56,6 +56,7 @@ object Themes {
             }
         }
 
+    // 排版令牌：标题 Medium、正文 Regular，层级靠字号与颜色区分（COUI 排版习惯）
     val nowTypography: Typography
         get() {
             return Typography(
@@ -70,7 +71,7 @@ object Themes {
                     color = nowColors.subtitle,
                 ),
                 body1 = TextStyle(
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     fontSize = 14.sp,
                     color = nowColors.body,
                 ),
@@ -124,7 +125,8 @@ object Themes {
             Surface(
                 modifier = if (Themes.isImmersive) Modifier.windowInsetsPadding(WindowInsets.systemBars) else Modifier,
                 color = nowColors.colors.background,
-                contentColor = nowColors.colors.background,
+                // 内容色遵循 COUI 内容色规范：默认文字取背景之上的前景角色（onBackground）
+                contentColor = nowColors.colors.onBackground,
                 content = content,
             )
         }

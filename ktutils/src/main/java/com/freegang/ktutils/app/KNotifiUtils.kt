@@ -39,7 +39,9 @@ object KNotifiUtils {
     ) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.O) {
+        // Android 8.0（API 26）起通知必须归属渠道，此处必须用 >=，
+        // 否则 API 26 设备不会创建渠道，通知会被系统丢弃。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationChannel = NotificationChannel(
                 channelId,
                 channelName,
@@ -83,7 +85,9 @@ object KNotifiUtils {
     ) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.O) {
+        // Android 8.0（API 26）起通知必须归属渠道，此处必须用 >=，
+        // 否则 API 26 设备不会创建渠道，通知会被系统丢弃。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationChannel = NotificationChannel(
                 channelId,
                 channelName,
@@ -148,7 +152,9 @@ object KNotifiUtils {
         listener: ProgressNotificationListener,
     ) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT > Build.VERSION_CODES.O) {
+        // Android 8.0（API 26）起通知必须归属渠道，此处必须用 >=，
+        // 否则 API 26 设备不会创建渠道，通知会被系统丢弃。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationChannel = NotificationChannel(
                 channelId,
                 channelName,

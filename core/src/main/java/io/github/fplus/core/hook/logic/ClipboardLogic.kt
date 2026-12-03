@@ -3,6 +3,7 @@ package io.github.fplus.core.hook.logic
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.core.base.BaseHook
 
 class ClipboardLogic(
@@ -12,6 +13,10 @@ class ClipboardLogic(
 
     // 添加剪贴板监听
     fun addClipboardListener(context: Context, notify: (clipData: ClipData, firstText: String) -> Unit) {
+        // 幂等：先移除旧监听再注册，避免 onResume 与初始化补挂同时触发时
+        // 同一来源被注册两次，导致一次分享链接触发多次下载。
+        removeClipboardListener(context)
+
         val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         primaryClipChangedListener = ClipboardManager.OnPrimaryClipChangedListener {
             if (!clipboardManager.hasPrimaryClip())
@@ -34,6 +39,8 @@ class ClipboardLogic(
             }
         }
         clipboardManager.addPrimaryClipChangedListener(primaryClipChangedListener)
+        // 便于确认「正常重启后分享链接下载」是否已就绪（启动早期挂载的验证点）
+        KLogCat.tagI("Freedom+Clipboard", "剪贴板监听已注册: ${context.javaClass.simpleName}")
     }
 
     // 移除剪贴板监听

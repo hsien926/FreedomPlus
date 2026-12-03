@@ -65,8 +65,8 @@
 -keep public class * extends androidx.**
 -keep public class * extends android.**
 
-# 关闭警告信息 - Xposed
--dontwarn de.robv.android.xposed.**
+# 关闭警告信息 - libxposed（compileOnly，运行期由框架提供）
+-dontwarn io.github.libxposed.**
 -dontwarn android.content.res.**
 
 # 关闭警告信息 - 抖音
@@ -86,13 +86,29 @@
 -dontwarn org.openjsse.javax.net.ssl.SSLSocket
 -dontwarn org.openjsse.net.ssl.OpenJSSE
 
-# 模块状态
--keep class io.github.fplus.HookInit
+# 模块入口：框架按 META-INF/xposed/java_init.list 反射实例化，类名与无参构造必须保留。
+-keep public class * extends io.github.libxposed.api.XposedModule {
+    public <init>();
+}
+-keep class io.github.fplus.HookInit { *; }
 -keep class io.github.fplus.core.config.HighRefreshProvider { *; }
 
-# Xposed 在宿主进程从外部调用这些回调；不能按普通引用分析删除。
+# 框架回调用的是接口方法，显式保留覆盖实现，避免被裁剪。
+-keepclassmembers class * extends io.github.libxposed.api.XposedModule {
+    public void onModuleLoaded(io.github.libxposed.api.XposedModuleInterface$ModuleLoadedParam);
+    public void onPackageLoaded(io.github.libxposed.api.XposedModuleInterface$PackageLoadedParam);
+}
+
+# libxposed API 以 compileOnly 引入，不进 R8 的 library classpath，
+# R8 无法推断「哪些方法是在实现框架接口」。若不整包保留，兼容层里的
+# Hooker.intercept 会被改名，运行期框架调用时抛 AbstractMethodError，
+# 表现为「Hook 全部静默失效」。这里保留整个适配层（代码量很小）。
+-keep class io.github.xpler.xapi.** { *; }
+
+# 兼容层回调由 Xpler 拦截链按类型回调；不能按普通引用分析删除。
 # 不限制访问级别，兼容 protected 直接回调与 public Xpler 适配器。
 -keepclassmembers class * {
-    void beforeHookedMethod(de.robv.android.xposed.XC_MethodHook$MethodHookParam);
-    void afterHookedMethod(de.robv.android.xposed.XC_MethodHook$MethodHookParam);
+    void beforeHookedMethod(io.github.xpler.xapi.XC_MethodHook$MethodHookParam);
+    void afterHookedMethod(io.github.xpler.xapi.XC_MethodHook$MethodHookParam);
+    java.lang.Object replaceHookedMethod(io.github.xpler.xapi.XC_MethodHook$MethodHookParam);
 }

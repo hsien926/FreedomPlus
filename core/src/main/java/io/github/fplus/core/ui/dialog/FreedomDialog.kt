@@ -29,7 +29,7 @@ import io.github.fplus.core.ui.component.CardButton
 @Composable
 fun FreedomDialog(
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp,
+    cornerRadius: Dp = 20.dp,
     showIcon: Boolean = true,
     onIconClick: () -> Unit,
     items: List<CharSequence>,

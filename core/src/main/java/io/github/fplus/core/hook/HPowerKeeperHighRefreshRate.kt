@@ -13,8 +13,8 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.Display
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XposedBridge
+import io.github.xpler.xapi.XC_MethodHook
+import io.github.xpler.xapi.XposedBridge
 import io.github.fplus.core.helper.HighRefreshConfigClient
 import io.github.fplus.core.helper.HighRefreshRatePolicy
 import io.github.fplus.core.helper.HighRefreshSharedState

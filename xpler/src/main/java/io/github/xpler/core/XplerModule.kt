@@ -2,14 +2,12 @@ package io.github.xpler.core
 
 import android.content.Context
 import android.content.pm.PackageInfo
-import android.content.res.XModuleResources
 import android.os.Build
 import io.github.xpler.utils.XplerUtils
 import java.io.File
 
 class XplerModule private constructor() {
     private lateinit var mModulePath: String
-    private var mModuleRes: XModuleResources? = null
     private var mPackageInfo: PackageInfo? = null
 
     companion object {
@@ -30,14 +28,9 @@ class XplerModule private constructor() {
         val modulePath: String
             get() = instance.mModulePath
 
-        /**
-         * 模块资源
-         */
-        fun moduleResources(): XModuleResources {
-            return instance.mModuleRes
-                ?: XModuleResources.createInstance(modulePath, null)
-                    .also { instance.mModuleRes = it }
-        }
+        // 旧 XModuleResources（模块资源替换）在现代 API 中已移除。
+        // 本仓库的资源注入走 PluginResources 自己的 AssetManager.addAssetPath，
+        // 不依赖框架资源钩子，因此这里只保留模块路径与包信息。
 
         /**
          * 模块PackageInfo

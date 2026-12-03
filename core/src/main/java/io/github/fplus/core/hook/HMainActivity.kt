@@ -2,13 +2,14 @@ package io.github.fplus.core.hook
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -22,21 +23,20 @@ import com.freegang.extension.firstParentOrNull
 import com.freegang.extension.forEachChild
 import com.freegang.extension.forEachWhereChild
 import com.freegang.extension.is64BitDalvik
-import com.freegang.extension.isDarkMode
 import com.freegang.extension.parentView
 import com.freegang.extension.postRunning
 import com.freegang.extension.removeInParent
+import com.freegang.ktutils.app.KActivityUtils
 import com.freegang.ktutils.log.KLogCat
 import com.ss.android.ugc.aweme.homepage.ui.titlebar.MainTitleBar
 import com.ss.android.ugc.aweme.homepage.ui.view.MainTabStripScrollView
-import com.ss.android.ugc.aweme.main.MainActivity
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.hook.logic.ClipboardLogic
 import io.github.fplus.core.hook.logic.DownloadLogic
-import io.github.fplus.core.ui.activity.FreedomSettingActivity
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.hookClass
@@ -66,6 +66,9 @@ class HMainActivity : BaseHook() {
         /** 顶部单个 tab 项（40.6.0 实测类名，动态创建） */
         private const val TOP_TAB_ITEM_VIEW =
             "com.ss.android.ugc.aweme.homepage.tab.top.ui.tabstrip.item.HomeTopTabItemViewNew"
+
+        /** 宿主主页类名：Hook 迟到时用它判断当前前台是否已是 MainActivity */
+        private const val TARGET_MAIN_ACTIVITY = "com.ss.android.ugc.aweme.main.MainActivity"
 
         @SuppressLint("StaticFieldLeak")
         var mainTitleBar: View? = null
@@ -140,6 +143,22 @@ class HMainActivity : BaseHook() {
     private val config get() = ConfigV1.get()
     private val clipboardLogic = ClipboardLogic(this)
 
+    init {
+        // Android 17 上模块初始化可能晚于 MainActivity 首次 onResume，
+        // 此时 onResume hook 不会为当前实例触发，分享链接下载要等下一次切前台才生效。
+        // 这里补挂一次剪贴板监听；若 onResume 稍后正常触发，
+        // ClipboardLogic.addClipboardListener 内部会先去重，不会重复下载。
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val activity = KActivityUtils.getActiveActivity()
+                XplerLog.i("[HMainActivity] 挂载补挂检查 active=${activity?.javaClass?.name}")
+                activity ?: return@runCatching
+                if (activity.javaClass.name != TARGET_MAIN_ACTIVITY) return@runCatching
+                addClipboardListener(activity)
+            }.onFailure { XplerLog.e(it) }
+        }
+    }
+
     /**
      * 底部导航被「全屏沉浸」清成透明前的原始背景。
      *
@@ -163,34 +182,31 @@ class HMainActivity : BaseHook() {
     private val zeroedMasks = java.util.WeakHashMap<View, Float>()
 
     override fun setTargetClass(): Class<*> {
-        return MainActivity::class.java
+        // 不能直接写 MainActivity::class.java：该类来自 compileOnly 的 aweme 模块，
+        // 类字面量由模块 ClassLoader 解析。Android 17 上模块 ClassLoader 未必能解析
+        // 到宿主类，会抛 NoClassDefFoundError 并被 HookEntity 静默吞掉，表现为
+        // 主界面 Hook（分享链接下载）整体不生效。这里改走宿主 ClassLoader 按类名查找。
+        return findClass(TARGET_MAIN_ACTIVITY)
     }
 
     @OnBefore("onCreate")
     fun onCreateBefore(params: MethodParam, savedInstanceState: Bundle?) {
         hookBlockRunning(params) {
-            thisActivity.runCatching {
-                val source_intent = intent ?: return@runCatching
-                val startModuleSetting = source_intent.getBooleanExtra("startModuleSetting", false)
-                if (startModuleSetting) {
-                    source_intent.removeExtra("startModuleSetting")
-                    val activity = this
-                    val setting_intent = Intent(source_intent).apply {
-                        setClass(activity, FreedomSettingActivity::class.java)
-                        putExtra("isModuleStart", true)
-                        putExtra("isDark", activity.isDarkMode)
-                    }
-                    val options = ActivityOptions.makeCustomAnimation(
-                        this,
-                        android.R.anim.slide_in_left,
-                        android.R.anim.slide_out_right
-                    )
-                    startActivity(setting_intent, options.toBundle())
-                    finish()
-                }
-            }.onFailure {
-                XplerLog.e(it)
-            }
+            runCatching { ModuleSettingHelper.handleLaunchExtra(thisActivity, null) }
+                .onFailure { XplerLog.e(it) }
+        }
+    }
+
+    /**
+     * 模块 App 点「模块设置」时，抖音的 MainActivity 通常已经在运行。
+     * 此时启动 Intent 只会走 onNewIntent（不会再走 onCreate），
+     * 只挂 onCreate 会导致「点了没反应 / 落到宿主页面」，所以这里同样处理。
+     */
+    @OnBefore("onNewIntent")
+    fun onNewIntentBefore(params: MethodParam, intent: Intent?) {
+        hookBlockRunning(params) {
+            runCatching { ModuleSettingHelper.handleLaunchExtra(thisActivity, intent) }
+                .onFailure { XplerLog.e(it) }
         }
     }
 
@@ -269,6 +285,7 @@ class HMainActivity : BaseHook() {
         hookBlockRunning(params) {
             val activity = thisObject as Activity
             isResumed = true
+            XplerLog.i("[HMainActivity] onResume ${activity.javaClass.name}")
 
             addClipboardListener(activity)
             initView(activity)
@@ -297,6 +314,7 @@ class HMainActivity : BaseHook() {
     private fun addClipboardListener(activity: Activity) {
         if (!config.isDownload) return
         if (!config.copyLinkDownload) return
+        XplerLog.i("[HMainActivity] 注册剪贴板监听 ${activity.javaClass.name}")
 
         clipboardLogic.addClipboardListener(activity) { clipData, firstText ->
             DownloadLogic(

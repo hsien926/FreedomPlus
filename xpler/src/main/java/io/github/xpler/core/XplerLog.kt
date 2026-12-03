@@ -1,7 +1,7 @@
 package io.github.xpler.core
 
 import android.util.Log
-import de.robv.android.xposed.XposedBridge
+import io.github.xpler.xapi.XposedBridge
 
 object XplerLog {
     private var mTag = "XplerLog"

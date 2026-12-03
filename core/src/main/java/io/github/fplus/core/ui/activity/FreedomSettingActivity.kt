@@ -88,7 +88,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
-import kotlin.system.exitProcess
 
 class FreedomSettingActivity : XplerActivity() {
     private val model by lazy {
@@ -96,7 +95,6 @@ class FreedomSettingActivity : XplerActivity() {
             .get(FreedomSettingVM::class.java)
     }
 
-    private var isModuleStart = false
     private var isDark = false
 
     private var showRestartAppDialog = mutableStateOf(false)
@@ -435,7 +433,7 @@ class FreedomSettingActivity : XplerActivity() {
         var showSettingDialog by remember { mutableStateOf(false) }
 
         SwitchItem(
-            text = "保存表情包/评论视频、图片",
+            text = "保存表情包/评论视频、图片、语音",
             subtext = "点击调整相关设置",
             checked = model.isEmoji.observeAsState(false),
             onClick = {
@@ -618,7 +616,7 @@ class FreedomSettingActivity : XplerActivity() {
                 append("消息防撤回 ")
                 withStyle(
                     SpanStyle(
-                        color = Color.Red,
+                        color = MaterialTheme.colors.error,
                         fontSize = MaterialTheme.typography.body2.fontSize,
                     )
                 ) {
@@ -802,7 +800,7 @@ class FreedomSettingActivity : XplerActivity() {
                 },
             ) {
                 FCard(
-                    border = FCardBorder(borderWidth = 1.0.dp),
+                    border = FCardBorder(),
                 ) {
                     BasicTextField(
                         modifier = Modifier
@@ -905,7 +903,7 @@ class FreedomSettingActivity : XplerActivity() {
                 },
             ) {
                 FCard(
-                    border = FCardBorder(borderWidth = 1.0.dp),
+                    border = FCardBorder(),
                 ) {
                     BasicTextField(
                         modifier = Modifier
@@ -936,12 +934,12 @@ class FreedomSettingActivity : XplerActivity() {
                     text = buildAnnotatedString {
                         append("因为底部加号按钮的单独处理选项, ")
                         append("关键字中出如果现")
-                        withStyle(SpanStyle(Color.Red)) {
+                        withStyle(SpanStyle(MaterialTheme.colors.error)) {
                             append("“拍摄”")
                         }
                         append(", 也将隐藏底部拍摄按钮, ")
                         append("故")
-                        withStyle(SpanStyle(Color.Red)) {
+                        withStyle(SpanStyle(MaterialTheme.colors.error)) {
                             append("“允许/禁止拍摄”")
                         }
                         append("将会失效。")
@@ -1118,8 +1116,10 @@ class FreedomSettingActivity : XplerActivity() {
                     showRestartAppDialog.value = true
                 },
             ) {
+                // 关键字高亮色：取主题 error 角色，供非 Composable 的样式构建函数使用
+                val highlightColor = MaterialTheme.colors.error
                 FCard(
-                    border = FCardBorder(borderWidth = 1.0.dp),
+                    border = FCardBorder(),
                 ) {
                     BasicTextField(
                         modifier = Modifier
@@ -1133,7 +1133,7 @@ class FreedomSettingActivity : XplerActivity() {
                                 Text(
                                     text = "控件类型或文本中出现的关键字",
                                     style = MaterialTheme.typography.body1.copy(
-                                        color = Color(0xFF999999)
+                                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                     ),
                                 )
                             }
@@ -1144,7 +1144,7 @@ class FreedomSettingActivity : XplerActivity() {
                         },
                         visualTransformation = { text ->
                             TransformedText(
-                                text = buildFilterTypeStyle(model.videoOptionBarFilterTypes, text.text),
+                                text = buildFilterTypeStyle(model.videoOptionBarFilterTypes, text.text, highlightColor),
                                 offsetMapping = OffsetMapping.Identity
                             )
                         }
@@ -1168,11 +1168,12 @@ class FreedomSettingActivity : XplerActivity() {
                         append(
                             buildFilterTypeStyle(
                                 regexText = model.videoOptionBarFilterTypes,
-                                value = model.videoOptionBarFilterTypes.joinToString("，")
+                                value = model.videoOptionBarFilterTypes.joinToString("，"),
+                                highlightColor = MaterialTheme.colors.error,
                             )
                         )
                         append("\n对于意外出现的控件项支持自定义文本，如：")
-                        withStyle(SpanStyle(Color.Red)) {
+                        withStyle(SpanStyle(MaterialTheme.colors.error)) {
                             append("不喜欢")
                         }
                         append("。")
@@ -1241,8 +1242,10 @@ class FreedomSettingActivity : XplerActivity() {
                     showRestartAppDialog.value = true
                 },
             ) {
+                // 关键字高亮色：取主题 error 角色，供非 Composable 的样式构建函数使用
+                val highlightColor = MaterialTheme.colors.error
                 FCard(
-                    border = FCardBorder(borderWidth = 1.0.dp),
+                    border = FCardBorder(),
                 ) {
                     BasicTextField(
                         modifier = Modifier
@@ -1256,7 +1259,7 @@ class FreedomSettingActivity : XplerActivity() {
                                 Text(
                                     text = "视频类型或文本中出现的关键字",
                                     style = MaterialTheme.typography.body1.copy(
-                                        color = Color(0xFF999999)
+                                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                     ),
                                 )
                             }
@@ -1267,7 +1270,7 @@ class FreedomSettingActivity : XplerActivity() {
                         },
                         visualTransformation = { text ->
                             TransformedText(
-                                text = buildFilterTypeStyle(model.videoFilterTypes, text.text),
+                                text = buildFilterTypeStyle(model.videoFilterTypes, text.text, highlightColor),
                                 offsetMapping = OffsetMapping.Identity
                             )
                         }
@@ -1291,7 +1294,8 @@ class FreedomSettingActivity : XplerActivity() {
                         append(
                             buildFilterTypeStyle(
                                 regexText = model.videoFilterTypes,
-                                value = model.videoFilterTypes.joinToString("，")
+                                value = model.videoFilterTypes.joinToString("，"),
+                                highlightColor = MaterialTheme.colors.error,
                             )
                         )
                         append("\n支持文案关键字过滤视频，如视频文案中出现 “优惠,买,#生日” 等文本字样。")
@@ -1362,7 +1366,7 @@ class FreedomSettingActivity : XplerActivity() {
             ) {
                 Column {
                     FCard(
-                        border = FCardBorder(borderWidth = 1.0.dp),
+                        border = FCardBorder(),
                     ) {
                         BasicTextField(
                             modifier = Modifier
@@ -1376,7 +1380,7 @@ class FreedomSettingActivity : XplerActivity() {
                                     Text(
                                         text = "弹窗文本中出现的关键字",
                                         style = MaterialTheme.typography.body1.copy(
-                                            color = Color(0xFF999999)
+                                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                         ),
                                     )
                                 }
@@ -1411,11 +1415,11 @@ class FreedomSettingActivity : XplerActivity() {
                 Text(
                     text = buildAnnotatedString {
                         append("弹窗中出现的文本关键字，建议多写几个字，如：")
-                        withStyle(SpanStyle(color = Color.Red)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colors.error)) {
                             append("发现新版本")
                         }
                         append("，而不是")
-                        withStyle(SpanStyle(color = Color.Red)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colors.error)) {
                             append("版本")
                         }
                         append("，否则可能造成部分必要弹窗被禁止显示。")
@@ -1879,7 +1883,7 @@ class FreedomSettingActivity : XplerActivity() {
             ) {
                 Column {
                     FCard(
-                        border = FCardBorder(borderWidth = 1.0.dp),
+                        border = FCardBorder(),
                     ) {
                         BasicTextField(
                             modifier = Modifier
@@ -1893,7 +1897,7 @@ class FreedomSettingActivity : XplerActivity() {
                                 if (host.isEmpty()) Text(
                                     text = "http://服务器地址:端口/初始化路径",
                                     style = MaterialTheme.typography.body1.copy(
-                                        color = Color(0xFF999999)
+                                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                     ),
                                 )
                                 innerTextField.invoke() // 必须调用这行哦
@@ -1905,7 +1909,7 @@ class FreedomSettingActivity : XplerActivity() {
                     }
                     FCard(
                         modifier = Modifier.padding(vertical = 8.dp),
-                        border = FCardBorder(borderWidth = 1.0.dp),
+                        border = FCardBorder(),
                     ) {
                         BasicTextField(
                             modifier = Modifier
@@ -1919,7 +1923,7 @@ class FreedomSettingActivity : XplerActivity() {
                                 if (username.isEmpty()) Text(
                                     text = "用户名",
                                     style = MaterialTheme.typography.body1.copy(
-                                        color = Color(0xFF999999)
+                                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                     ),
                                 )
                                 innerTextField.invoke() // 必须调用这行哦
@@ -1930,7 +1934,7 @@ class FreedomSettingActivity : XplerActivity() {
                         )
                     }
                     FCard(
-                        border = FCardBorder(borderWidth = 1.0.dp),
+                        border = FCardBorder(),
                     ) {
                         BasicTextField(
                             modifier = Modifier
@@ -1944,7 +1948,7 @@ class FreedomSettingActivity : XplerActivity() {
                                 if (password.isEmpty()) Text(
                                     text = "密码",
                                     style = MaterialTheme.typography.body1.copy(
-                                        color = Color(0xFF999999)
+                                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                     ),
                                 )
                                 innerTextField.invoke() // 必须调用这行哦
@@ -2004,7 +2008,7 @@ class FreedomSettingActivity : XplerActivity() {
             ) {
                 Column {
                     FCard(
-                        border = FCardBorder(borderWidth = 1.0.dp),
+                        border = FCardBorder(),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -2024,7 +2028,7 @@ class FreedomSettingActivity : XplerActivity() {
                                     if (timedExit.isEmpty()) Text(
                                         text = "运行超过指定时间",
                                         style = MaterialTheme.typography.body1.copy(
-                                            color = Color(0xFF999999)
+                                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                         ),
                                     )
                                     innerTextField.invoke() // 必须调用这行哦
@@ -2041,7 +2045,7 @@ class FreedomSettingActivity : XplerActivity() {
                     }
                     Spacer(modifier = Modifier.padding(vertical = 4.dp))
                     FCard(
-                        border = FCardBorder(borderWidth = 1.0.dp),
+                        border = FCardBorder(),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -2061,7 +2065,7 @@ class FreedomSettingActivity : XplerActivity() {
                                     if (freeExit.isEmpty()) Text(
                                         text = "空闲超过指定时间",
                                         style = MaterialTheme.typography.body1.copy(
-                                            color = Color(0xFF999999)
+                                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
                                         ),
                                     )
                                     innerTextField.invoke() // 必须调用这行哦
@@ -2101,11 +2105,11 @@ class FreedomSettingActivity : XplerActivity() {
                 Text(
                     text = buildAnnotatedString {
                         append("开启后“定时/空闲退出”将由")
-                        withStyle(SpanStyle(Color.Red)) {
+                        withStyle(SpanStyle(MaterialTheme.colors.error)) {
                             append("退出应用")
                         }
                         append("变为")
-                        withStyle(SpanStyle(Color.Red)) {
+                        withStyle(SpanStyle(MaterialTheme.colors.error)) {
                             append("切换后台")
                         }
                         append("，但在某些情况下应用进程可能会被系统调度杀死。")
@@ -2151,19 +2155,19 @@ class FreedomSettingActivity : XplerActivity() {
                 Text(
                     text = buildAnnotatedString {
                         append("开启该项后只能通过")
-                        withStyle(SpanStyle(color = Color.Red)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colors.error)) {
                             append("单独安装模块app")
                         }
                         append("进入模块设置。如果模块生效后")
-                        withStyle(SpanStyle(color = Color.Red)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colors.error)) {
                             append("无法打开抖音")
                         }
                         append("或者")
-                        withStyle(SpanStyle(color = Color.Red)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colors.error)) {
                             append("出现黑屏")
                         }
                         append(", 可以尝试开启该选项。开启后, ")
-                        withStyle(SpanStyle(color = Color.Red)) {
+                        withStyle(SpanStyle(color = MaterialTheme.colors.error)) {
                             append("模块功能不会丢失")
                         }
                         append(", 区别在于无法在抖音内部直接调整模块设置。")
@@ -2417,17 +2421,21 @@ class FreedomSettingActivity : XplerActivity() {
         }
     }
 
-    private fun buildFilterTypeStyle(regexText: Set<String>, value: String): AnnotatedString {
+    // 高亮构建函数为非 Composable 纯函数：主题色由 Composable 调用处传入
+    private fun buildFilterTypeStyle(
+        regexText: Set<String>,
+        value: String,
+        highlightColor: Color,
+    ): AnnotatedString {
         val regex = regexText
             .joinToString("|") { "(?<![^,，\\s])($it)(?![^,，\\s])" }
             .toRegex()
         return HighlightStyleBuilder(value)
-            .append(regex, Color.Red)
+            .append(regex, highlightColor)
             .build()
     }
 
     private fun initExtra() {
-        isModuleStart = intent.getBooleanExtra("isModuleStart", false)
         isDark = intent.getBooleanExtra("isDark", false)
     }
 
@@ -2466,10 +2474,5 @@ class FreedomSettingActivity : XplerActivity() {
         }.onFailure {
             model.setVersionConfig(null)
         }
-    }
-
-    override fun finish() {
-        super.finish()
-        if (isModuleStart) exitProcess(0)
     }
 }

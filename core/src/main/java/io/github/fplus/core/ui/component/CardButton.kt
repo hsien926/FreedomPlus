@@ -35,7 +35,7 @@ fun CardButton(
     color: Color = Color.Transparent,
     contentColor: Color = Color.Transparent,
     border: BorderStroke? = null,
-    shape: Shape = RoundedCornerShape(8.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     onClick: () -> Unit,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     indication: Indication? = LocalIndication.current,

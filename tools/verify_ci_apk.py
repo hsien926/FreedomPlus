@@ -62,8 +62,14 @@ def inspect(apk: Path, expected: dict, aapt: str, mapping_path: Path | None) -> 
         damaged = archive.testzip()
         if damaged:
             raise ValueError(f'APK ZIP 校验失败：{damaged}')
-        if archive.read('assets/xposed_init').decode('utf-8').strip() != 'io.github.fplus.HookInit':
-            raise ValueError('Xposed 入口资产不一致')
+        if archive.read('META-INF/xposed/java_init.list').decode('utf-8').strip() != 'io.github.fplus.HookInit':
+            raise ValueError('libxposed 入口清单不一致')
+        module_prop = archive.read('META-INF/xposed/module.prop').decode('utf-8')
+        for key, value in (('targetApiVersion', '102'), ('minApiVersion', '101')):
+            if not re.search(rf'^{key}={value}$', module_prop, re.MULTILINE):
+                raise ValueError(f'模块配置缺少 {key}={value}')
+        if 'io.github.fplus' not in archive.read('META-INF/xposed/scope.list').decode('utf-8').split():
+            raise ValueError('作用域清单缺少模块自身包名')
         if archive.read('assets/version').decode('utf-8').strip() != f"{expected['version_name']}-{expected['version_code']}":
             raise ValueError('模块版本资产与 APK 元数据不一致')
         for name in archive.namelist():

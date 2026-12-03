@@ -44,7 +44,9 @@ class XplerClassloader(
         throw ClassNotFoundException(name)
     }
 
-    override fun getResource(name: String?): URL {
+    // 允许返回 null：父加载器与宿主都找不到资源时，旧实现会触发 Kotlin 空检查异常，
+    // 在资源路径变化较大的新系统上会误伤宿主正常的资源探测流程。
+    override fun getResource(name: String?): URL? {
         return parent.getResource(name) ?: host.getResource(name)
     }
 }
