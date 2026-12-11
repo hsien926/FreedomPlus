@@ -61,10 +61,58 @@ class CommentImageStateTest {
         val state = CommentImageState(); state.update_page("3/3"); state.bind("a", images("a1", "a2", "a3"))
         assertEquals(images("a1").single(), state.current_media())
     }
-    @Test fun late_owner_resolution_reuses_only_associated_state() {
-        val store = CommentImageStateStore(); val view = Any(); val fragment = Any()
-        val state = store.for_owner(view); state.bind("a", images("a1", "a2")); state.update_page("2/2")
-        store.associate(fragment, state)
-        assertSame(state, store.for_owner(fragment)); assertNull(store.for_owner(Any()).current_media())
+    @Test fun saving_reads_the_observer_state_for_the_constructor_fragment() {
+        val store = CommentImageStateStore()
+        val fragment = Any()
+        val observed_state = store.for_owner(fragment)
+        observed_state.bind("a", images("a1", "a2"))
+        observed_state.update_page("2/2")
+
+        val save_state = requireNotNull(store.existing_for_owner(fragment))
+        assertSame(observed_state, save_state)
+        assertEquals(images("a2").single(), save_state.current_media())
+        observed_state.bind("b", images("b1"))
+        assertEquals(images("b1").single(), save_state.current_media())
+    }
+
+    @Test fun mixed_pages_bind_only_their_own_motion() {
+        val state = CommentImageState()
+        val first = CommentMedia(images("a").single().image_urls, motion = CommentMotion("vid-a", listOf("one"), emptyList()))
+        val third = CommentMedia(images("c").single().image_urls, motion = CommentMotion("vid-c", listOf("three"), emptyList()))
+        state.bind("mixed", listOf(first, images("b").single(), third))
+        assertEquals("vid-a", state.select_for_save(listOf("1/3"))?.motion?.video_id)
+        assertNull(requireNotNull(state.select_for_save(listOf("2/3"))).motion)
+        assertEquals(listOf("three"), requireNotNull(state.select_for_save(listOf("3/3"))).motion?.video_urls)
+        assertNull(state.select_for_save(listOf("1/2")))
+        assertNull(state.select_for_save(listOf("1/3", "2/3")))
+        assertNull(state.select_for_save(emptyList()))
+        state.bind("reopened", listOf(images("next").single()))
+        assertFalse(state.has_motion)
+        assertNull(requireNotNull(state.select_for_save(emptyList())).motion)
+    }
+
+    @Test fun motion_urls_are_snapshotted_and_missing_video_is_still_motion() {
+        val track = mutableListOf("track")
+        val original = mutableListOf("still")
+        val state = CommentImageState()
+        val item = CommentMedia(original, motion = CommentMotion("id", track, original))
+        state.bind("live", listOf(item))
+        track.clear(); original.clear()
+        assertEquals(listOf("track"), state.select_for_save(emptyList())?.motion?.video_urls)
+        assertEquals(listOf("still"), state.select_for_save(emptyList())?.motion?.origin_urls)
+        state.bind("unavailable", listOf(item))
+        assertTrue(state.has_motion)
+        assertTrue(requireNotNull(state.select_for_save(emptyList())?.motion).video_urls.isEmpty())
+    }
+
+    @Test fun saving_without_observed_state_neither_creates_nor_borrows_state() {
+        val store = CommentImageStateStore()
+        val fragment = Any()
+        val other_fragment = Any()
+
+        assertNull(store.existing_for_owner(fragment))
+        store.for_owner(other_fragment).bind("a", images("a1"))
+        assertNull(store.existing_for_owner(fragment))
+        assertEquals(images("a1").single(), store.existing_for_owner(other_fragment)?.current_media())
     }
 }

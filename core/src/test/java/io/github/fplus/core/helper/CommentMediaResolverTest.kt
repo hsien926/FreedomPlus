@@ -11,11 +11,11 @@ class CommentMediaResolverTest {
     private open class ParentImage(@JvmField val a: UrlModel)
     private class ChildImage(model: UrlModel) : ParentImage(model)
     private class FixtureCommentImageLiveVideoStruct(
-        @JvmField val a: List<Any> = listOf(1, 2),
-        @JvmField val b: List<String> = listOf("identifier"),
-        @JvmField val c: List<String> = listOf("https://example.org/live.mp4"),
+        @JvmField val a: String = "live-video-id",
+        @JvmField val b: List<String> = listOf("https://example.org/live.mp4"),
+        @JvmField val c: List<String> = listOf("https://example.org/wrong.mp4"),
     )
-    private class LiveImage(@JvmField val x: FixtureCommentImageLiveVideoStruct, @JvmField val y: UrlModel)
+    private class LiveImage(@JvmField val g: FixtureCommentImageLiveVideoStruct, @JvmField val a: UrlModel)
     private class ObfuscatedImage(@JvmField val z: UrlModel)
 
     @Test fun reads_direct_list_and_prefers_download_resolution() {
@@ -37,21 +37,31 @@ class CommentMediaResolverTest {
     @Test fun includes_fields_from_parent_classes() {
         assertEquals(listOf("https://example.org/a.jpg"), CommentMediaResolver.image_urls(ChildImage(UrlModel(listOf("https://example.org/a.jpg")))))
     }
-    @Test fun unrelated_nonempty_lists_do_not_hide_video_addresses() {
+    @Test fun motion_uses_confirmed_url_list_id_and_original_still() {
         val image = LiveImage(FixtureCommentImageLiveVideoStruct(), UrlModel(listOf("https://example.org/still.jpg")))
-        assertEquals(listOf("https://example.org/live.mp4"), CommentMediaResolver.comment_video_urls(image))
+        val motion = requireNotNull(CommentMediaResolver.comment_motion(image))
+        assertEquals("live-video-id", motion.video_id)
+        assertEquals(listOf("https://example.org/live.mp4"), motion.video_urls)
+        assertEquals(image.a.urlList, motion.origin_urls)
+    }
+    @Test fun missing_motion_urls_do_not_use_unrelated_lists() {
+        val image = LiveImage(FixtureCommentImageLiveVideoStruct(b = listOf("not-a-url")), UrlModel(emptyList()))
+        val motion = requireNotNull(CommentMediaResolver.comment_motion(image))
+        assertTrue(motion.video_urls.isEmpty())
+        assertEquals("live-video-id", motion.video_id)
     }
     @Test fun video_object_is_not_selected_as_static_image() {
         val image = LiveImage(FixtureCommentImageLiveVideoStruct(), UrlModel(listOf("https://example.org/still.jpg")))
         assertEquals(listOf("https://example.org/still.jpg"), CommentMediaResolver.image_urls(image))
     }
     @Test fun static_image_has_no_comment_video() {
-        assertTrue(CommentMediaResolver.comment_video_urls(DirectImage(listOf("https://example.org/a.jpg"), emptyList())).isEmpty())
+        assertNull(CommentMediaResolver.comment_motion(DirectImage(listOf("https://example.org/a.jpg"), emptyList())))
     }
     @Test fun filters_blank_non_url_and_non_string_values() {
         assertEquals(listOf("https://example.org/a.jpg"), CommentMediaResolver.urls(listOf(null, 1, "", " id ", " https://example.org/a.jpg ", "https://example.org/a.jpg")))
     }
-    @Test fun unknown_structure_returns_empty_lists() {
-        assertTrue(CommentMediaResolver.image_urls(Any()).isEmpty()); assertTrue(CommentMediaResolver.comment_video_urls(Any()).isEmpty())
+    @Test fun unknown_structure_returns_empty_stills_and_no_motion() {
+        assertTrue(CommentMediaResolver.image_urls(Any()).isEmpty())
+        assertNull(CommentMediaResolver.comment_motion(Any()))
     }
 }

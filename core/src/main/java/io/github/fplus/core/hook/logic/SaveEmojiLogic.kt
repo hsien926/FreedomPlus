@@ -18,6 +18,7 @@ class SaveEmojiLogic(
     private val hook: BaseHook,
     private val context: Context,
     private val urlList: List<String>,
+    private val comment_animation: Boolean = false,
 ) {
     companion object {
         private val config get() = ConfigV1.get()
@@ -31,6 +32,8 @@ class SaveEmojiLogic(
             val url = EmojiMediaSelection.selectUrl(urlList, format)
             if (url == null) {
                 hook.showToast(context, "未获取到表情内容")
+            } else if (comment_animation) {
+                CommentEmojiGifSave.start(hook, context, url, format)
             } else onSaveEmoji(url, format)
         }.onFailure { XplerLog.e(it) }
     }

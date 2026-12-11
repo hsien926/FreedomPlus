@@ -2,30 +2,51 @@
 
 FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基于 **Xposed**，以 **Root + LSPosed** 环境为安装与适配基准。可在抖音内保存视频、图文图片和背景音乐，精简界面，调整清爽模式、沉浸式播放与手势，也可将选定媒体上传到自己的 WebDAV 服务器。
 
-[正式版下载](#下载-v140) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
+[正式版下载](#下载-v150) · [1.5.0 版本更新](#150-版本更新) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
 
-[![正式版 1.4.0](https://img.shields.io/badge/version-1.4.0-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)
+[![正式版 1.5.0](https://img.shields.io/badge/version-1.5.0-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)
 [![查看 GitHub Actions 构建](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml)
 [![最低 Android 7.0](https://img.shields.io/badge/Android-7.0%2B-green)](#环境与适配)
 [![GPL-3.0 开源许可](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 本项目基于 `xiaodesetingyongzhanghao/FreedomPlus` 二次修改维护，保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](NOTICE.md)。
 
-## 下载 v1.4.0
+**当前正式版本：1.5.0（版本代码 152）**
 
-**正式版：1.4.0（版本代码 150）**，不是早期的 1.4.0 / 149。安装请选本维护线的正式 APK，不要用主线源码或 GitHub Actions 的构建产物代替。
+## 1.5.0 版本更新
+
+### ① 修复：抖音评论区大图保存
+
+修复图片状态读取异常。保存按钮按当前浏览页获取图片，沿用原有下载和相册保存流程。
+
+### ② 新增：抖音评论区实况图保存
+
+将评论实况图的静态照片与对应视频封装为 Android Motion Photo，保存后可在兼容的相册中查看动态效果。
+
+### ③ 新增：抖音评论区 GIF 动图保存
+
+支持保存评论区动态表情包，包括将 HEIF 动画序列转换为真正的多帧 GIF。保存后可播放，尽可能保留原有帧顺序、速度、透明背景和循环效果。
+
+> [!NOTE]
+> **测试情况：** 上述三项功能已在小米澎湃 OS 4 系统环境下测试通过。
+>
+> **兼容性说明：** 目前仅确认在小米澎湃 OS 4 测试环境下通过。其他品牌手机、其他机型及其他手机系统版本尚未逐一验证，请自行测试。
+
+## 下载 v1.5.0
+
+安装请选本维护线的正式 APK，不要用主线源码或 GitHub Actions 的构建产物代替。
 
 | 文件 | 用途 |
 |---|---|
-| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.4.0/FreedomPlus-1.4.0-release.apk) | 手机安装，沿用本维护线正式签名 |
-| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.4.0/FreedomPlus-1.4.0-source.zip) | 与版本标签对应，不含密钥、口令或本地环境配置 |
-| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.4.0/SHA256SUMS.txt) | 核对 APK、源码及配套文件 |
+| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/FreedomPlus-1.5.0-release.apk) | 手机安装，沿用本维护线正式签名 |
+| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/FreedomPlus-1.5.0-source.zip) | 对应 `v1.5.0` 标签，不含密钥、口令或本地环境配置 |
+| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/SHA256SUMS.txt) | 核对 APK、源码及配套文件 |
 
-[本版正式发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)还提供源码补丁和配套 R8 映射。包名为 `io.github.fplus`，版本资产为 `1.4.0-150`。安装前可对照[文件与签名校验](#校验与反馈)。
+[1.5.0 正式发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)另附源码补丁与 APK 对应的 R8 映射。包名为 `io.github.fplus`，包内版本标识为 `1.5.0-152`。另见[更新日志](CHANGELOG.md)、[文件与签名校验](#校验与反馈)和 [1.4.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
 
 ## 功能总览
 
-以下以正式版 1.4.0 为准，不把继承功能算作本版新增。部分入口随抖音版本变化，安装前可先看[环境与适配](#环境与适配)。
+以下以正式版 1.5.0 为准，不把继承功能算作本版新增。部分入口随抖音版本变化，安装前可先看[环境与适配](#环境与适配)。
 
 ### 抖音视频下载、图文图片与背景音乐保存
 
@@ -35,7 +56,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 - 支持保存评论区图片、视频和表情；可选震动反馈和媒体库刷新，评论入口视抖音版本而定。语音评论保存尚无可用入口。
 - 部分 VVIC / HEIC 图文可借助抖音内置解码器转为 JPEG；解码器不可用时不保证转换成功。
 
-默认保存到外置存储的 `Download/Freedom`，按视频、图片、音乐、表情等类型分类。这是抖音应用内的保存功能，不是独立解析网站或批量采集工具。
+默认保存到外置存储的 `Download/Freedom`，按视频、图片、音乐、表情等类型分类。评论实况图和 GIF 分别保存至相册中的 `Pictures/Freedom/comment/` 和 `Pictures/Freedom/emoji/`；普通评论图片仍按原路径保存。这是抖音应用内的保存功能，不是独立解析网站或批量采集工具。
 
 ### 界面精简与沉浸式播放
 
@@ -81,7 +102,8 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 |---|---|
 | 安装基准 | Root + LSPosed、64 位主抖音 `com.ss.android.ugc.aweme`；其他 Xposed 环境或 32 位抖音不作完整保证 |
 | 最低 Android 版本 | Android 7.0 / API 24；这是模块安装下限，不是全功能测试结论 |
-| 本版评论长按修复 | 抖音 40.6.0（400601），真机验证范围见[本版记录](#140-修复了什么) |
+| 1.5.0 评论媒体保存 | 仅确认在小米澎湃 OS 4 测试环境通过三项功能，详见[1.5.0 版本更新](#150-版本更新) |
+| 1.4.0 评论长按修复 | 抖音 40.6.0（400601），真机验证范围见[历史记录](#140-修复了什么) |
 | 历史验证记录 | 31.7.1（310702）、31.7.2（310703）、38.6.0（380600）为预装包记录，不等同商店正式版验证 |
 | 包内适配列表 | 收录 28.x、29.x、30.0.0–30.3.0 中列出的版本及 40.6.0，并非连续全区间支持 |
 | 40.x 的部分兼容 | 保留 40.6.0 启动、下载适配和 40.8.0 的 `PagerAdapter` 数量失配修复，不是全功能回归承诺 |
@@ -127,7 +149,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 
 ### 更新日志里的 1.5.1 是可下载的正式版吗？
 
-不是。**本页正式安装包和功能说明对应 1.4.0 / 150**。[主线更新日志](https://github.com/hsien926/FreedomPlus/blob/main/CHANGELOG.md)中的 `1.5.1 / 151` 是源码进展，新增的全屏沉浸控制、底部导航、误触复确认与过滤调整未列入本版 APK 的能力。正式包以 [GitHub 发布页](https://github.com/hsien926/FreedomPlus/releases)为准。
+不是。**本页正式安装包来自 `v1.5.0` 标签（版本代码 152）**。默认分支曾标作 `1.5.1 / 151` 的全屏沉浸控制、底部导航、误触复确认与过滤调整属于主线开发内容，未纳入本次正式 APK。正式安装包以 [GitHub 发布页](https://github.com/hsien926/FreedomPlus/releases)为准。
 
 ## 1.4.0 修复了什么
 
@@ -157,7 +179,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 正式版源码使用 **JDK 17、Android SDK 34、Gradle Wrapper 8.9**。`ktutils` 和 `xpler` 是仓库内的普通目录，不需要初始化 Git 子模块。
 
 ```bash
-git clone --branch v1.4.0 --depth 1 https://github.com/hsien926/FreedomPlus.git
+git clone --branch v1.5.0 --depth 1 https://github.com/hsien926/FreedomPlus.git
 cd FreedomPlus
 ./gradlew :core:testDebugUnitTest :app:assembleDebug
 ```
@@ -174,7 +196,8 @@ CI 运行测试、编译 Debug 和未签名 Release，不使用正式密钥或�
 
 | 对象 | SHA-256 |
 |---|---|
-| 1.4.0 正式 APK | `f653cc0ec6ce1f65ee2202542b9604a263c7e0ef56736e1ff44864178e36ae1f` |
+| [1.5.0 正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/FreedomPlus-1.5.0-release.apk) | 见本次发布的 [SHA256SUMS.txt](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/SHA256SUMS.txt) |
+| 1.4.0 正式 APK（历史） | `f653cc0ec6ce1f65ee2202542b9604a263c7e0ef56736e1ff44864178e36ae1f` |
 | 本维护线的正式签名证书 | `d95f4b5986005e90e98a074ac4c918ccd63af338202bbfd81d8e0607b67d8874` |
 
 确认适配范围后，可在 [GitHub 问题反馈区](https://github.com/hsien926/FreedomPlus/issues)报告问题。请列出 FreedomPlus 版本、设备和 Android 版本、抖音版本、LSPosed 作用域、相关开关、复现步骤和必要的脱敏日志。不要附账号资料、服务器凭据或未脱敏媒体。
