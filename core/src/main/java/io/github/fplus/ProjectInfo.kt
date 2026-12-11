@@ -10,7 +10,7 @@ package io.github.fplus
 object ProjectInfo {
 
     /** GitHub 账号 */
-    const val OWNER = "hsien926"
+    const val OWNER = "LittleOrange-i"
 
     /** 仓库名 */
     const val REPO = "FreedomPlus"

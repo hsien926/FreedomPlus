@@ -85,7 +85,7 @@ private fun TopBar(
             ) {
                 Icon(
                     imageVector = Icons.Default.Settings,
-                    contentDescription = "Freedom+ Setting",
+                    contentDescription = "Setting",
                     modifier = Modifier.size(14.dp),
                     tint = MaterialTheme.typography.body1.color,
                 )

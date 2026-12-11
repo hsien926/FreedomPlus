@@ -1,7 +1,15 @@
 package io.github.fplus.core.ui.activity
 
+import android.app.ActivityManager
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -11,14 +19,21 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -50,8 +65,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -61,15 +78,17 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import com.freegang.extension.findMethodInvoke
 import com.freegang.ktutils.app.KToastUtils
+import com.freegang.ktutils.log.KLogCat
+import io.github.fplus.Constant
 import io.github.fplus.core.config.EmojiAnimateFormat
-import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.HighlightStyleBuilder
+import io.github.fplus.core.helper.HostRestart
 import io.github.fplus.core.ui.ModuleTheme
 import io.github.fplus.core.ui.asDp
 import io.github.fplus.core.ui.component.FCard
@@ -97,12 +116,16 @@ class FreedomSettingActivity : XplerActivity() {
 
     private var isDark = false
 
-    private var showRestartAppDialog = mutableStateOf(false)
+    private var showApplySettingDialog = mutableStateOf(false)
+
+    /** 待应用的修改：点「应用」才写入配置，点「取消」直接丢弃；重启由顶栏按钮统一调度 */
+    private var pendingApplyAction: (() -> Unit)? = null
 
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun TopBarView() {
         var showLogDialog by remember { mutableStateOf(false) }
+        var showRestartHostDialog by remember { mutableStateOf(false) }
 
         var rotate by remember { mutableFloatStateOf(0f) }
         val rotateAnimate by animateFloatAsState(
@@ -116,100 +139,112 @@ class FreedomSettingActivity : XplerActivity() {
         TopAppBar(
             elevation = 0.dp,
             backgroundColor = MaterialTheme.colors.background,
+            contentPadding = PaddingValues(horizontal = 0.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TopBarAction(
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     contentDescription = "返回",
-                    modifier = Modifier
-                        .size(20.dp)
-                        .clickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() },
-                            onClick = {
-                                onBackPressedDispatcher.onBackPressed()
-                            },
-                        ),
+                    iconSize = 22.dp,
+                    onClick = {
+                        onBackPressedDispatcher.onBackPressed()
+                    },
                 )
-                Spacer(modifier = Modifier.padding(horizontal = 8.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Freedom+ Setting",
+                        text = "Setting",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.body1.copy(
-                            fontSize = 16.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colors.onSurface,
                         ),
                     )
                     Text(
                         text = "No one is always happy.",
-                        style = MaterialTheme.typography.body1.copy(
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colors.onSurface.copy(0.5f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                         ),
                     )
                 }
-                Icon(
-                    imageVector = IconRes.Manage,
+                TopBarAction(
+                    icon = IconRes.Manage,
                     contentDescription = "Log",
-                    modifier = Modifier
-                        .size(24.dp)
-                        .combinedClickable(
-                            indication = null,
-                            interactionSource = remember { MutableInteractionSource() },
-                            onLongClick = {
-                                if (!model.hasDexkitCache) {
-                                    KToastUtils.show(application, "没有类日志")
-                                    return@combinedClickable
-                                }
-                                showLogDialog = true
-                            },
-                            onClick = {
-                                if (!model.hasDexkitCache) {
-                                    KToastUtils.show(application, "没有类日志")
-                                    return@combinedClickable
-                                }
-                                showLogDialog = true
-                            },
-                        ),
+                    iconSize = 22.dp,
+                    onClick = {
+                        if (!model.hasDexkitCache) {
+                            KToastUtils.show(application, "没有类日志")
+                            return@TopBarAction
+                        }
+                        showLogDialog = true
+                    },
+                    onLongClick = {
+                        if (!model.hasDexkitCache) {
+                            KToastUtils.show(application, "没有类日志")
+                            return@TopBarAction
+                        }
+                        showLogDialog = true
+                    },
                 )
-                Spacer(modifier = Modifier.padding(horizontal = 12.dp))
-                Icon(
-                    imageVector = IconRes.Motion,
+                TopBarAction(
+                    icon = IconRes.Motion,
                     contentDescription = "更新日志",
+                    iconSize = 20.dp,
+                    iconModifier = Modifier.rotate(rotateAnimate),
+                    onClick = {
+                        rotate = if (rotate == 0f) 360f else 0f
+                    },
+                    onLongClick = {
+                        lifecycleScope.launch {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    // pluginAssets
+                                    assets
+                                        .open("update.txt")
+                                        .use {
+                                            updateLog = it
+                                                .readBytes()
+                                                .decodeToString()
+                                        }
+                                }.onFailure {
+                                    withContext(Dispatchers.Main) {
+                                        KToastUtils.show(application, "更新日志获取失败")
+                                    }
+                                }
+                            }
+                            showUpdateLogDialog = updateLog.isNotBlank()
+                        }
+                    },
+                )
+                // 统一重启入口：所有「需要重启生效」的设置在这里一次性生效
+                Box(
                     modifier = Modifier
-                        .size(20.dp)
-                        .rotate(rotateAnimate)
+                        .padding(end = 12.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colors.primary.copy(alpha = 0.12f))
                         .combinedClickable(
                             indication = null,
                             interactionSource = remember { MutableInteractionSource() },
-                            onLongClick = {
-                                lifecycleScope.launch {
-                                    withContext(Dispatchers.IO) {
-                                        runCatching {
-                                            // pluginAssets
-                                            assets
-                                                .open("update.txt")
-                                                .use {
-                                                    updateLog = it
-                                                        .readBytes()
-                                                        .decodeToString()
-                                                }
-                                        }.onFailure {
-                                            withContext(Dispatchers.Main) {
-                                                KToastUtils.show(application, "更新日志获取失败")
-                                            }
-                                        }
-                                    }
-                                    showUpdateLogDialog = updateLog.isNotBlank()
-                                }
-                            },
-                            onClick = {
-                                rotate = if (rotate == 0f) 360f else 0f
-                            },
+                            onClick = { showRestartHostDialog = true },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "重启",
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.primary,
+                            fontWeight = FontWeight.Medium,
                         ),
-                )
+                    )
+                }
             }
 
             // 类日志弹窗
@@ -259,6 +294,62 @@ class FreedomSettingActivity : XplerActivity() {
                     }
                 }
             }
+
+            // 统一重启确认弹窗
+            if (showRestartHostDialog) {
+                FMessageDialog(
+                    title = "重启抖音",
+                    cancel = "取消",
+                    confirm = "重启",
+                    onCancel = {
+                        showRestartHostDialog = false
+                    },
+                    onConfirm = {
+                        showRestartHostDialog = false
+                        // 重启交给模块主进程执行：设置页所在进程不一定能结束宿主主进程
+                        HostRestart.request(applicationContext)
+                        KToastUtils.show(application, "正在重启抖音…")
+                        // 兜底：模块主进程没有响应时（2 秒后本页仍存活）由设置页自己重启
+                        Handler(Looper.getMainLooper()).postDelayed({ restartHost() }, 2000L)
+                    },
+                ) {
+                    Text(
+                        text = "将彻底结束抖音的所有进程再重新启动，让所有需要重启的设置一次性生效。",
+                        style = MaterialTheme.typography.body1,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 顶栏图标按钮：统一 44dp 触控区，避免小图标点不中 */
+    @OptIn(ExperimentalFoundationApi::class)
+    @Composable
+    private fun TopBarAction(
+        icon: ImageVector,
+        contentDescription: String,
+        iconSize: Dp,
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)? = null,
+        iconModifier: Modifier = Modifier,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .combinedClickable(
+                    indication = null,
+                    interactionSource = remember { MutableInteractionSource() },
+                    onLongClick = onLongClick,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = iconModifier.size(iconSize),
+            )
         }
     }
 
@@ -266,70 +357,242 @@ class FreedomSettingActivity : XplerActivity() {
     private fun BodyView(
         modifier: Modifier,
     ) {
-        RestartDialog()
+        ApplySettingDialog()
 
         LazyColumn(
-            modifier = modifier,
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 24.dp),
         ) {
-            item { DownloadItem() }
-            item { SaveEmojiItem() }
-            item { TranslucentItem() }
-            item { RemoveStickerItem() }
-            item { RemoveBottomCtrlBarItem() }
-            item { PreventRecalledItem() }
-            item { DoubleClickTypeItem() }
-            item { LongtimeVideoToastItem() }
-            item { HideTopTabItem() }
-            item { HideBottomTabItem() }
-            item { HidePhotoButtonItem() }
-            item { PreventAccidentalTouch() }
-            item { AdBlockItem() }
-            item { VideoOptionBarFilterItem() }
-            item { VideoFilterItem() }
-            item { DialogFilterItem() }
-            item { NeatModeItem() }
-            item { LongPressSettingItem() }
-            item { AutoPlayItem() }
-            item { HighRefreshRateItem() }
-            item { ImmersiveItem() }
-            item { CommentColorModeItem() }
-            item { WebDavItem() }
-            item { TimedExitItem() }
+            item {
+                SettingsSection(title = "下载与保存") {
+                    DownloadItem()
+                    SettingsDivider()
+                    SaveEmojiItem()
+                }
+            }
+            item {
+                SettingsSection(title = "界面控件") {
+                    TranslucentItem()
+                    SettingsDivider()
+                    RemoveStickerItem()
+                    SettingsDivider()
+                    RemoveBottomCtrlBarItem()
+                }
+            }
+            item {
+                SettingsSection(title = "消息与交互") {
+                    PreventRecalledItem()
+                    SettingsDivider()
+                    DoubleClickTypeItem()
+                    SettingsDivider()
+                    LongtimeVideoToastItem()
+                }
+            }
+            item {
+                SettingsSection(title = "选项隐藏") {
+                    HideTopTabItem()
+                    SettingsDivider()
+                    HideBottomTabItem()
+                    SettingsDivider()
+                    HidePhotoButtonItem()
+                }
+            }
+            item {
+                SettingsSection(title = "过滤与防误触") {
+                    PreventAccidentalTouch()
+                    SettingsDivider()
+                    AdBlockItem()
+                    SettingsDivider()
+                    VideoOptionBarFilterItem()
+                    SettingsDivider()
+                    VideoFilterItem()
+                    SettingsDivider()
+                    DialogFilterItem()
+                }
+            }
+            item {
+                SettingsSection(title = "播放与显示") {
+                    NeatModeItem()
+                    SettingsDivider()
+                    LongPressSettingItem()
+                    SettingsDivider()
+                    AutoPlayItem()
+                    SettingsDivider()
+                    HighRefreshRateItem()
+                    SettingsDivider()
+                    ImmersiveItem()
+                    SettingsDivider()
+                    CommentColorModeItem()
+                }
+            }
+            item {
+                SettingsSection(title = "同步与退出") {
+                    WebDavItem()
+                    SettingsDivider()
+                    TimedExitItem()
+                }
+            }
             /* item { CrashToleranceItem() } */
             /* item { DisablePluginItem() } */
         }
     }
 
+    /** 设置分组：标题 + 凝光卡片，组内行用 [SettingsDivider] 分隔 */
     @Composable
-    private fun RestartDialog() {
-        if (showRestartAppDialog.value) {
+    private fun SettingsSection(
+        title: String,
+        content: @Composable ColumnScope.() -> Unit,
+    ) {
+        Column(modifier = Modifier.padding(top = 16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    fontWeight = FontWeight.Medium,
+                ),
+                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+            )
+            FCard(modifier = Modifier.fillMaxWidth()) {
+                Column(content = content)
+            }
+        }
+    }
+
+    /** 组内分隔线：与行文本左对齐，低对比发丝线 */
+    @Composable
+    private fun SettingsDivider() {
+        Divider(
+            modifier = Modifier.padding(horizontal = 16.dp),
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.08f),
+            thickness = 0.5.dp,
+        )
+    }
+
+    /**
+     * 登记一次需要重启才能生效的修改。
+     *
+     * 这里只负责保存：点「应用」才写入配置，点「取消」直接丢弃。
+     * 真正重启抖音由顶栏「重启」按钮统一调度，避免改一项就重启一次。
+     */
+    private fun requestApply(apply: () -> Unit) {
+        pendingApplyAction = apply
+        showApplySettingDialog.value = true
+    }
+
+    @Composable
+    private fun ApplySettingDialog() {
+        if (showApplySettingDialog.value) {
             FMessageDialog(
                 title = "提示",
                 cancel = "取消",
-                confirm = "重启",
+                confirm = "应用",
                 onCancel = {
-                    showRestartAppDialog.value = false
+                    // 取消 = 放弃本次修改：配置从未写入，丢弃待应用动作即可
+                    pendingApplyAction = null
+                    showApplySettingDialog.value = false
                 },
                 onConfirm = {
-                    showRestartAppDialog.value = false
+                    showApplySettingDialog.value = false
+                    val action = pendingApplyAction
+                    pendingApplyAction = null
+                    val applied = runCatching { action?.invoke() }.isSuccess
+                    if (!applied) {
+                        KToastUtils.show(application, "保存设置失败, 请重试")
+                        return@FMessageDialog
+                    }
                     runCatching {
                         // model.setVersionConfig(pluginAssets)
                         model.setVersionConfig(assets)
                     }.onFailure {
                         model.setVersionConfig(null)
                     }
-                    // KAppUtils.restartApplication(application)
-                    DexkitBuilder.restartUtilsClazz?.findMethodInvoke<Any>(this) {
-                        parameterTypes(listOf(Context::class.java))
-                    }
+                    KToastUtils.show(application, "已应用, 点右上角「重启」后生效")
                 },
             ) {
                 Text(
-                    text = "需要重启应用生效, 若未重启请手动重启",
+                    text = "该设置需要重启抖音后生效。点击「应用」保存修改, 点击「取消」放弃；全部调整完后在右上角点「重启」一次性生效。",
                     style = MaterialTheme.typography.body1,
                 )
             }
         }
+    }
+
+    /**
+     * 设置页本地兜底重启。
+     *
+     * 正常路径由模块主进程执行（[HostRestart.request]）；只有主进程没响应、
+     * 2 秒后本页仍存活时才会走到这里。
+     *
+     * 1. 先排好拉起闹钟（系统允许时用精确闹钟），再结束进程，保证进程结束后由系统重新启动；
+     * 2. 尽力结束宿主包内能看到的全部进程；
+     * 3. 只处理宿主包，模块 App 在独立进程，不会被这个操作影响。
+     */
+    private fun restartHost() {
+        val host = applicationContext
+        val package_name = hostPackageName()
+        val launch = runCatching {
+            host.packageManager.getLaunchIntentForPackage(package_name)
+        }.getOrNull()
+        if (launch == null) {
+            KToastUtils.show(host, "重启失败, 请手动重启抖音")
+            return
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+
+        val scheduled = runCatching {
+            val pending = PendingIntent.getActivity(
+                host,
+                0,
+                launch,
+                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val alarm = host.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val trigger = System.currentTimeMillis() + 1000L
+            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()
+            if (exact) {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC, trigger, pending)
+            } else {
+                alarm.set(AlarmManager.RTC, trigger, pending)
+            }
+        }.isSuccess
+
+        if (!scheduled) {
+            // 闹钟排不上时退回「先拉起再结束」，至少保证抖音能回来
+            runCatching { host.startActivity(launch) }
+        }
+
+        val am = host.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val my_pid = Process.myPid()
+        val other_pids = runCatching {
+            am.runningAppProcesses.orEmpty()
+                .filter { it.processName == package_name || it.processName.startsWith("$package_name:") }
+                .map { it.pid }
+                .filter { it != my_pid }
+        }.getOrDefault(emptyList())
+        // 兜底：后台进程清理（部分机型无权限，失败忽略）
+        runCatching { am.killBackgroundProcesses(package_name) }
+        KLogCat.tagI(
+            "Restart",
+            "彻底重启 $package_name: myPid=$my_pid 其他进程=$other_pids alarm=$scheduled",
+        )
+
+        other_pids.forEach { runCatching { Process.killProcess(it) } }
+        Process.killProcess(my_pid)
+    }
+
+    /**
+     * 宿主包名。
+     *
+     * 正常就是抖音；只有在极端情况下取不到宿主包（拿到模块自身包名）时才回退到
+     * 已安装的宿主包，避免误把模块 App 结束掉。
+     */
+    private fun hostPackageName(): String {
+        val current = applicationContext.packageName
+        if (current != Constant.modulePackage) return current
+        return Constant.scopes
+            .map { it.packageName }
+            .firstOrNull { runCatching { packageManager.getPackageInfo(it, 0) }.isSuccess }
+            ?: current
     }
 
     @Composable
@@ -496,8 +759,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showTransparentDialog = true
             },
             onCheckedChange = {
-                showRestartAppDialog.value = true
-                model.changeIsTranslucent(it)
+                requestApply { model.changeIsTranslucent(it) }
             }
         )
 
@@ -775,11 +1037,11 @@ class FreedomSettingActivity : XplerActivity() {
                 showKeywordsEditorDialog = true
             },
             onCheckedChange = {
-                showRestartAppDialog.value = true
                 if (it) {
                     showTipsDialog = true
+                } else {
+                    requestApply { model.changeIsHideTopTab(false) }
                 }
-                model.changeIsHideTopTab(it)
             },
         )
 
@@ -825,12 +1087,10 @@ class FreedomSettingActivity : XplerActivity() {
                 confirm = "开启",
                 onCancel = {
                     showTipsDialog = false
-                    model.changeIsHideTopTab(false)
                 },
                 onConfirm = {
                     showTipsDialog = false
-                    showRestartAppDialog.value = true
-                    model.changeIsHideTopTab(true)
+                    requestApply { model.changeIsHideTopTab(true) }
                 },
             ) {
                 Text(
@@ -855,8 +1115,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showKeywordsEditorDialog = true
             },
             onCheckedChange = {
-                showRestartAppDialog.value = true
-                model.changeIsHideBottomTab(it)
+                requestApply { model.changeIsHideBottomTab(it) }
             },
         )
 
@@ -898,8 +1157,7 @@ class FreedomSettingActivity : XplerActivity() {
                 onCancel = { showKeywordsEditorDialog = false },
                 onConfirm = {
                     showKeywordsEditorDialog = false
-                    model.setHideBottomTabKeywords(hideBottomKeywords)
-                    showRestartAppDialog.value = true
+                    requestApply { model.setHideBottomTabKeywords(hideBottomKeywords) }
                 },
             ) {
                 FCard(
@@ -962,8 +1220,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showIsDisablePhotoDialog = true
             },
             onCheckedChange = {
-                model.changeIsHidePhotoButton(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsHidePhotoButton(it) }
             }
         )
 
@@ -975,7 +1232,7 @@ class FreedomSettingActivity : XplerActivity() {
                 onlyConfirm = true,
                 onConfirm = {
                     showIsDisablePhotoDialog = false
-                    showRestartAppDialog.value = true
+                    requestApply { model.setPhotoButtonType(radioIndex) }
                 },
             ) {
                 Column {
@@ -984,7 +1241,6 @@ class FreedomSettingActivity : XplerActivity() {
                             selected = radioIndex == 0,
                             onClick = {
                                 radioIndex = 0
-                                model.setPhotoButtonType(radioIndex)
                             },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -998,7 +1254,6 @@ class FreedomSettingActivity : XplerActivity() {
                             selected = radioIndex == 1,
                             onClick = {
                                 radioIndex = 1
-                                model.setPhotoButtonType(radioIndex)
                             },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -1012,7 +1267,6 @@ class FreedomSettingActivity : XplerActivity() {
                             selected = radioIndex == 2,
                             onClick = {
                                 radioIndex = 2
-                                model.setPhotoButtonType(radioIndex)
                             },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -1051,8 +1305,7 @@ class FreedomSettingActivity : XplerActivity() {
 
             },
             onCheckedChange = {
-                model.changeIsAdBlock(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsAdBlock(it) }
             }
         )
     }
@@ -1071,8 +1324,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showFilterDialog = true
             },
             onCheckedChange = {
-                model.changeIsVideoOptionBarFilter(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsVideoOptionBarFilter(it) }
             }
         )
 
@@ -1112,8 +1364,7 @@ class FreedomSettingActivity : XplerActivity() {
                 },
                 onConfirm = {
                     showFilterDialog = false
-                    model.setVideoOptionBarFilterKeywords(inputValue)
-                    showRestartAppDialog.value = true
+                    requestApply { model.setVideoOptionBarFilterKeywords(inputValue) }
                 },
             ) {
                 // 关键字高亮色：取主题 error 角色，供非 Composable 的样式构建函数使用
@@ -1238,8 +1489,7 @@ class FreedomSettingActivity : XplerActivity() {
                 },
                 onConfirm = {
                     showFilterDialog = false
-                    model.setVideoFilterKeywords(inputValue)
-                    showRestartAppDialog.value = true
+                    requestApply { model.setVideoFilterKeywords(inputValue) }
                 },
             ) {
                 // 关键字高亮色：取主题 error 角色，供非 Composable 的样式构建函数使用
@@ -1360,8 +1610,7 @@ class FreedomSettingActivity : XplerActivity() {
                 },
                 onConfirm = {
                     showFilterDialog = false
-                    model.setDialogFilterKeywords(inputValue)
-                    showRestartAppDialog.value = true
+                    requestApply { model.setDialogFilterKeywords(inputValue) }
                 },
             ) {
                 Column {
@@ -1519,8 +1768,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showSettingDialog = true
             },
             onCheckedChange = {
-                model.changeIsAutoPlay(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsAutoPlay(it) }
             }
         )
 
@@ -1536,9 +1784,10 @@ class FreedomSettingActivity : XplerActivity() {
                 onlyConfirm = true,
                 onConfirm = {
                     showSettingDialog = false
-                    model.setAddAutoPlayButton(addAutoPlayButton.value)
-                    model.setDefaultAutoPlay(defaultAutoPlay.value)
-                    showRestartAppDialog.value = true
+                    requestApply {
+                        model.setAddAutoPlayButton(addAutoPlayButton.value)
+                        model.setDefaultAutoPlay(defaultAutoPlay.value)
+                    }
                 },
             ) {
                 Column {
@@ -1564,9 +1813,8 @@ class FreedomSettingActivity : XplerActivity() {
     @Composable
     private fun HighRefreshRateItem() {
         val checked = model.isHighRefreshRate.observeAsState(false)
-        val change: (Boolean) -> Unit = {
-            model.changeIsHighRefreshRate(it)
-            showRestartAppDialog.value = true
+        val change: (Boolean) -> Unit = { value ->
+            requestApply { model.changeIsHighRefreshRate(value) }
         }
         SwitchItem(
             text = "解锁高刷新率（实验）",
@@ -1589,8 +1837,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showSettingDialog = true
             },
             onCheckedChange = {
-                model.changeIsImmersive(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsImmersive(it) }
             }
         )
 
@@ -1606,15 +1853,16 @@ class FreedomSettingActivity : XplerActivity() {
                 onlyConfirm = true,
                 onConfirm = {
                     showSettingDialog = false
-                    model.setSystemControllerValue(
-                        listOf(
-                            isHideStatusBar.value,
-                            isHideNavigateBar.value,
+                    requestApply {
+                        model.setSystemControllerValue(
+                            listOf(
+                                isHideStatusBar.value,
+                                isHideNavigateBar.value,
+                            )
                         )
-                    )
-                    model.changeRelatedSearchOpaque(isRelatedSearchOpaque.value)
-                    model.changeLocationAnchorOpaque(isLocationAnchorOpaque.value)
-                    showRestartAppDialog.value = true
+                        model.changeRelatedSearchOpaque(isRelatedSearchOpaque.value)
+                        model.changeLocationAnchorOpaque(isLocationAnchorOpaque.value)
+                    }
                 },
             ) {
                 Column {
@@ -1666,8 +1914,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showCommentColorModeDialog = true
             },
             onCheckedChange = {
-                model.changeIsCommentColorMode(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsCommentColorMode(it) }
             }
         )
 
@@ -1679,7 +1926,7 @@ class FreedomSettingActivity : XplerActivity() {
                 onlyConfirm = true,
                 onConfirm = {
                     showCommentColorModeDialog = false
-                    showRestartAppDialog.value = true
+                    requestApply { model.changeCommentColorMode(radioIndex) }
                 },
             ) {
                 Column {
@@ -1688,7 +1935,6 @@ class FreedomSettingActivity : XplerActivity() {
                             selected = radioIndex == 0,
                             onClick = {
                                 radioIndex = 0
-                                model.changeCommentColorMode(radioIndex)
                             },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -1702,7 +1948,6 @@ class FreedomSettingActivity : XplerActivity() {
                             selected = radioIndex == 1,
                             onClick = {
                                 radioIndex = 1
-                                model.changeCommentColorMode(radioIndex)
                             },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -1716,7 +1961,6 @@ class FreedomSettingActivity : XplerActivity() {
                             selected = radioIndex == 2,
                             onClick = {
                                 radioIndex = 2
-                                model.changeCommentColorMode(radioIndex)
                             },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
@@ -1976,8 +2220,7 @@ class FreedomSettingActivity : XplerActivity() {
                 showTimedExitSettingDialog = true
             },
             onCheckedChange = {
-                model.changeIsTimeExit(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsTimeExit(it) }
             },
         )
 
@@ -2131,8 +2374,7 @@ class FreedomSettingActivity : XplerActivity() {
 
             },
             onCheckedChange = {
-                model.changeIsCrashTolerance(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsCrashTolerance(it) }
             }
         )
     }
@@ -2186,8 +2428,7 @@ class FreedomSettingActivity : XplerActivity() {
 
             },
             onCheckedChange = {
-                model.changeIsDisablePlugin(it)
-                showRestartAppDialog.value = true
+                requestApply { model.changeIsDisablePlugin(it) }
                 if (it) {
                     showDisablePluginDialog = true
                 }
@@ -2209,7 +2450,6 @@ class FreedomSettingActivity : XplerActivity() {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
                 .combinedClickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
@@ -2220,23 +2460,28 @@ class FreedomSettingActivity : XplerActivity() {
                         onLongClick.invoke()
                     }
                 )
-                .then(if (subtext.isNotBlank()) Modifier.padding(vertical = 4.dp) else Modifier),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
             ) {
                 Text(
                     text = text,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.body1,
                 )
                 if (subtext.isNotBlank()) {
                     Text(
-                        modifier = Modifier.padding(vertical = 2.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                         text = subtext,
-                        style = MaterialTheme.typography.body2,
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                        ),
                     )
                 }
             }
@@ -2277,7 +2522,6 @@ class FreedomSettingActivity : XplerActivity() {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp)
                 .combinedClickable(
                     indication = null,
                     interactionSource = remember { MutableInteractionSource() },
@@ -2288,23 +2532,28 @@ class FreedomSettingActivity : XplerActivity() {
                         onLongClick.invoke()
                     }
                 )
-                .then(if (subtext.isNotBlank()) Modifier.padding(vertical = 4.dp) else Modifier),
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
             ) {
                 Text(
                     text = text,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.body1,
                 )
                 if (subtext.isNotBlank()) {
                     Text(
-                        modifier = Modifier.padding(vertical = 2.dp),
+                        modifier = Modifier.padding(top = 2.dp),
                         text = subtext,
-                        style = MaterialTheme.typography.body2,
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                        ),
                     )
                 }
             }

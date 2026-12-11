@@ -16,6 +16,7 @@ import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.Constant
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.HostRestart
 import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.helper.TimerExitHelper
 import io.github.fplus.core.hook.logic.ClipboardLogic
@@ -155,6 +156,13 @@ class DouYinMain private constructor(private val app: Application) {
             // 的页面（搜索等）都会漏触发，图文作品复制链接后没有任何反应。
             XplerLog.i("[DouYinMain] 注册全局分享下载监听")
             runCatching { ClipboardLogic.register(app) }.onFailure { XplerLog.e(it) }
+
+            // 宿主重启由主进程执行：设置页运行在插件进程，它自己结束进程杀不掉主进程，
+            // 会出现「重启了但设置不生效，必须从最近任务划掉」的现象。
+            if (XplerHelper.lparam.processName == app.packageName) {
+                XplerLog.i("[DouYinMain] 注册宿主重启监听(主进程)")
+                runCatching { HostRestart.register(app) }.onFailure { XplerLog.e(it) }
+            }
 
             // 全局异常捕获工具
             val intent = Intent()
