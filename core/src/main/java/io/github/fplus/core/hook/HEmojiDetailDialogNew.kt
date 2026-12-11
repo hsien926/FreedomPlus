@@ -15,11 +15,19 @@ import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.hook.logic.SaveEmojiLogic
 import io.github.xpler.core.hookClass
 import io.github.xpler.core.lparam
+import java.util.WeakHashMap
 
 class HEmojiDetailDialogNew : BaseHook() {
     private val config get() = ConfigV1.get()
 
     private var urlList: List<String> = emptyList()
+    private val comment_urls = WeakHashMap<Any, List<String>>()
+
+    private fun is_comment(options: Any): Boolean = runCatching {
+        // 抖音 41.3.0：EmojiDetailDialogNew 参数 LX/11En 的 LJJII 是评论/聊天场景枚举。
+        val scene = options.javaClass.getDeclaredField("LJJII").apply { isAccessible = true }.get(options)
+        (scene as? Enum<*>)?.name == "COMMENT"
+    }.getOrDefault(false)
 
     override fun setTargetClass(): Class<*> {
         return EmojiDetailDialogNew::class.java
@@ -35,12 +43,15 @@ class HEmojiDetailDialogNew : BaseHook() {
                         return@onBefore
 
                     // 同 HEmojiDetailDialog: 取第一个 urlList 非空的 UrlModel 字段, 列表为空不算取到.
-                    urlList = args[0]
-                        ?.findField { type(UrlModel::class.java) }
-                        ?.getValues(args[0])
-                        ?.filterIsInstance<UrlModel>()
-                        ?.firstNotNullOfOrNull { model -> model.urlList?.takeIf { it.isNotEmpty() } }
-                        ?: emptyList()
+                    urlList = urls_from(args[0])
+                }
+                onAfter {
+                    val options = args.firstOrNull() ?: return@onAfter
+                    val dialog = thisObject ?: return@onAfter
+                    if (is_comment(options)) {
+                        val urls = urls_from(options)
+                        synchronized(comment_urls) { comment_urls[dialog] = urls }
+                    }
                 }
             }
 
@@ -55,8 +66,9 @@ class HEmojiDetailDialogNew : BaseHook() {
                     }
 
                     val emojiDialog = thisObject as EmojiDetailDialogNew
+                    val snapshot = synchronized(comment_urls) { comment_urls[emojiDialog] }
                     emojiDialog.window?.contentView?.postDelayedRunning(500) {
-                        if (urlList.isEmpty())
+                        if ((snapshot ?: urlList).isEmpty())
                             return@postDelayedRunning
 
                         it.firstOrNull(TextView::class.java) { v ->
@@ -65,7 +77,8 @@ class HEmojiDetailDialogNew : BaseHook() {
                             text = "添加表情 (长按保存)"
                             isHapticFeedbackEnabled = false
                             setOnLongClickListener {
-                                SaveEmojiLogic(this@HEmojiDetailDialogNew, context, urlList)
+                                SaveEmojiLogic(this@HEmojiDetailDialogNew, context, snapshot ?: urlList,
+                                    comment_animation = snapshot != null)
                                 true
                             }
                         }
@@ -73,4 +86,11 @@ class HEmojiDetailDialogNew : BaseHook() {
                 }
             }
     }
+
+    private fun urls_from(options: Any?): List<String> = options
+        ?.findField { type(UrlModel::class.java) }
+        ?.getValues(options)
+        ?.filterIsInstance<UrlModel>()
+        ?.firstNotNullOfOrNull { model -> model.urlList?.takeIf { it.isNotEmpty() } }
+        ?.toList().orEmpty()
 }

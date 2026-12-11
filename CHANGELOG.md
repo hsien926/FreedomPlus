@@ -1,5 +1,20 @@
 # 当前版本变更
 
+## 1.5.0 / 152
+
+### 修复
+
+- 修复抖音评论区大图保存读取图片状态异常的问题，按当前浏览页获取图片并使用原有下载流程。
+
+### 新增
+
+- 保存评论区实况图：将静态照片与对应视频封装为 Android Motion Photo，兼容的相册可播放动态效果。
+- 保存评论区 GIF 动图：支持提取 HEIF 动画序列并转换为多帧 GIF，尽可能保留帧顺序、速度、透明背景和循环效果。
+
+### 测试
+
+- 三项改动已在小米澎湃 OS 4 系统环境下测试通过。其他品牌手机、其他机型及其他系统版本尚未逐一验证，请自行测试。
+
 ## 1.4.0 / 150
 
 - 根据抖音 40.6.0 真机复现修复首条评论长按误开模块设置。
@@ -11,4 +26,4 @@
 - 199 项 JVM、8 项 Python 回归通过；修订逻辑已有 15 次首条评论真机复制与设置入口对照。重命名包的 DEX 与该验证包完全一致，本轮未再次部署手机。
 - 工作区只保留当前修订所需源码、工具、配置、交付物和精简证据；历史版本及一次性诊断材料清理。
 
-本文件仅记录现用版本。上游来源、版权与依赖许可见[NOTICE](<NOTICE.md>)；Git 历史保留，源码对应 [v1.4.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.4.0)，发布文件见 [GitHub Release](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
+上游来源、版权与依赖许可见 [NOTICE](NOTICE.md)。正式源码与安装包分别见 [v1.5.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.5.0)与 [1.5.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)；旧版保留 [v1.4.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.4.0)与 [1.4.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。

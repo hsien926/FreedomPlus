@@ -22,6 +22,7 @@ import io.github.fplus.core.helper.CommentImageStateStore
 import io.github.fplus.core.helper.CommentMedia
 import io.github.fplus.core.helper.CommentMediaResolver
 import io.github.fplus.core.helper.HookInstallGuard
+import io.github.fplus.core.hook.logic.CommentMotionSaveLogic
 import io.github.fplus.core.hook.logic.SaveCommentNewLogic
 import io.github.fplus.core.hook.logic.animatedVideoUrlList
 import io.github.fplus.drawable.selectorDrawable
@@ -37,12 +38,9 @@ import java.util.IdentityHashMap
 import java.util.WeakHashMap
 
 class HCommentFeedFragment : BaseHook() {
-    private data class BrowserBinding(var owner: WeakReference<Any>?, var state: CommentImageState)
-    private data class PendingMedia(val key: String, val images: List<CommentMedia>)
-
     private val config get() = ConfigV1.get()
     private val states = CommentImageStateStore()
-    private val browsers = WeakHashMap<ViewGroup, BrowserBinding>()
+    private val browsers = WeakHashMap<ViewGroup, WeakReference<Any>>()
     private val page_text_pattern = Regex("^\\s*\\d+\\s*[/／].*$")
 
     override fun setTargetClass(): Class<*> = EmptyHook::class.java
@@ -70,25 +68,24 @@ class HCommentFeedFragment : BaseHook() {
                     val raw_images: List<Any> = comment?.imageList?.takeIf { it.isNotEmpty() }
                         ?: aweme?.images ?: emptyList()
                     val images = raw_images.map { image ->
-                        val video_urls = if (image is ImageUrlStruct) {
-                            runCatching { image.animatedVideoUrlList() }.getOrDefault(emptyList())
-                        } else CommentMediaResolver.comment_video_urls(image)
-                        CommentMedia(CommentMediaResolver.image_urls(image), video_urls)
+                        val still = CommentMediaResolver.image_urls(image)
+                        if (image is ImageUrlStruct) {
+                            val legacy_video = runCatching { image.animatedVideoUrlList() }.getOrDefault(emptyList())
+                            CommentMedia(still, legacy_video)
+                        } else CommentMedia(still, motion = CommentMediaResolver.comment_motion(image))
                     }
                     val comment_id = if (comment != null) {
                         (CommentMediaResolver.named_value(comment, "cid") as? String)?.takeIf { it.isNotBlank() }
                             ?: "comment@${System.identityHashCode(comment)}"
                     } else runCatching { aweme?.aid }.getOrNull()?.takeIf { it.isNotBlank() }
                         ?: "aweme@${System.identityHashCode(aweme)}"
-                    val media = PendingMedia(comment_id, images)
                     val owner = find_browser_owner(thisObject)
-                    if (owner != null) {
-                        states.for_owner(owner).bind(media.key, media.images)
+                    val target = owner ?: browsers.entries.filter { it.key.isShown }.singleOrNull()?.value?.get()
+                    if (target != null) {
+                        states.for_owner(target).bind(comment_id, images)
                     } else {
                         // 不把无法定位来源的事件广播给多个浏览器，避免跨实例串图。
-                        val visible = browsers.keys.filter { it.isShown }
-                        if (visible.size == 1) state_for_view(visible.single()).bind(media.key, media.images)
-                        else KLogCat.tagI("HCommentFeedFragment", "媒体来源未定位，跳过歧义事件")
+                        KLogCat.tagI("HCommentFeedFragment", "媒体来源未定位，跳过歧义事件")
                     }
                     KLogCat.tagI("HCommentFeedFragment", "图片数=${images.size}, 已定位浏览器=${owner != null}")
                 }
@@ -110,7 +107,9 @@ class HCommentFeedFragment : BaseHook() {
             .constructorAll {
                 onAfter {
                     val top_view = args[0]?.asOrNull<ViewGroup>() ?: return@onAfter
-                    state_for_view(top_view)
+                    // 构造器直接传入浏览器：用与图片观察器相同的 Fragment 实例作为键。
+                    val owner_ref = args.getOrNull(1)?.takeIf(::is_browser_fragment)?.let { WeakReference(it) }
+                    if (owner_ref != null) browsers[top_view] = owner_ref else browsers.remove(top_view)
                     val params = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                     ).apply {
@@ -126,35 +125,29 @@ class HCommentFeedFragment : BaseHook() {
                             normal = shapeDrawable { corner(8f); solid("#FFEDA664") }
                             pressed = shapeDrawable { corner(8f); solid("#FFBD8B59") }
                         }
-                        setOnClickListener { save_current_media(top_view, context) }
+                        setOnClickListener { save_current_media(owner_ref?.get(), top_view, context) }
                     }, params)
                 }
             }
     }
 
-    private fun state_for_view(view: ViewGroup): CommentImageState {
-        val owner = find_browser_owner(view)
-        val old_binding = browsers[view]
-        if (old_binding != null && (owner == null || old_binding.owner?.get() === owner)) return old_binding.state
-        var state = states.for_owner(owner ?: view)
-        // View 创建时尚未挂到 Fragment，允许随后把同一 View 的状态关联给它的真实 owner。
-        if (owner != null && old_binding != null && old_binding.owner == null && state.image_count == 0) {
-            state = old_binding.state
-            states.associate(owner, state)
+    private fun save_current_media(owner: Any?, view: ViewGroup, context: Context) {
+        if (owner == null) {
+            showToast(context, "未定位评论图片浏览器")
+            return
         }
-        browsers[view] = BrowserBinding(owner?.let { WeakReference(it) }, state)
-        return state
-    }
-
-    private fun save_current_media(view: ViewGroup, context: Context) {
-        val state = state_for_view(view)
-        val page_texts = visible_page_texts(view)
-        if (state.image_count <= 1) state.update_page("1/1")
-        else if (page_texts.isNotEmpty()) state.update_page(page_texts.distinct().singleOrNull())
-        // 点击时优先读取此浏览器真实显示的页码；异常或越界都回到第一张。
-        val media = state.current_media()
-        if (media == null) {
+        val state = states.existing_for_owner(owner)
+        if (state == null || state.image_count == 0) {
             showToast(context, "未获取到图片信息")
+            return
+        }
+        val media = state.select_for_save(visible_page_texts(view))
+        if (media == null) {
+            showToast(context, "未确认当前实况图片页码，请停稳后再保存")
+            return
+        }
+        if (media.motion != null) {
+            CommentMotionSaveLogic.save(this, context, media)
             return
         }
         SaveCommentNewLogic.onSaveCommentImage(this, context, media.image_urls)
@@ -180,16 +173,10 @@ class HCommentFeedFragment : BaseHook() {
         return texts
     }
 
-    private fun owner_from_view(view: View): Any? = runCatching {
-        // 从宿主类加载器查 FragmentManager，避免模块与宿主的 AndroidX 类型身份不同。
-        Class.forName("androidx.fragment.app.FragmentManager", false, lparam.classLoader)
-            .getMethod("findFragment", View::class.java).invoke(null, view)
-    }.getOrNull()
-
-    private fun is_fragment(value: Any): Boolean {
+    private fun is_browser_fragment(value: Any): Boolean {
         var type: Class<*>? = value.javaClass
         while (type != null) {
-            if (type.name == "androidx.fragment.app.Fragment" || type.name == "android.app.Fragment") return true
+            if (type.name == "com.ss.android.ugc.aweme.commentfeed.CommentFeedFragment") return true
             type = type.superclass
         }
         return false
@@ -203,9 +190,8 @@ class HCommentFeedFragment : BaseHook() {
         while (queue.isNotEmpty() && visited.size < 128) {
             val (value, depth) = queue.removeFirst()
             if (!visited.add(value)) continue
-            if (is_fragment(value)) return value
-            if (value is View) { owner_from_view(value)?.let { return it }; continue }
-            if (depth >= 3 || value is Context || value is Collection<*> || value is Map<*, *> ||
+            if (is_browser_fragment(value)) return value
+            if (depth >= 3 || value is View || value is Context || value is Collection<*> || value is Map<*, *> ||
                 value is CharSequence || value is Number || value is Boolean || value is Aweme) continue
             for (field in CommentMediaResolver.fields_of(value).take(64)) {
                 if (field.type.isPrimitive) continue
