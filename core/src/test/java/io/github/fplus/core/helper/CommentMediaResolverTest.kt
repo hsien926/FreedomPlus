@@ -18,13 +18,13 @@ class CommentMediaResolverTest {
     private class LiveImage(@JvmField val x: FixtureCommentImageLiveVideoStruct, @JvmField val y: UrlModel)
     private class ObfuscatedImage(@JvmField val z: UrlModel)
 
-    @Test fun reads_direct_list_and_prefers_download_resolution() {
+    @Test fun reads_direct_list_and_prefers_original_image() {
         val image = DirectImage(listOf("https://example.org/view.jpg"), listOf("https://example.org/download.jpg"))
-        assertEquals(listOf("https://example.org/download.jpg"), CommentMediaResolver.image_urls(image))
+        assertEquals(listOf("https://example.org/view.jpg"), CommentMediaResolver.image_urls(image))
     }
-    @Test fun falls_back_to_direct_url_list_if_download_list_is_empty() {
-        val image = DirectImage(listOf("https://example.org/view.jpg"), emptyList())
-        assertEquals(image.urlList, CommentMediaResolver.image_urls(image))
+    @Test fun falls_back_to_download_list_if_url_list_is_empty() {
+        val image = DirectImage(emptyList(), listOf("https://example.org/download.jpg"))
+        assertEquals(image.downloadUrlList, CommentMediaResolver.image_urls(image))
     }
     @Test fun prefers_origin_url_over_thumbnail() {
         val image = NamedImage(UrlModel(listOf("https://example.org/origin.jpg")), UrlModel(listOf("https://example.org/thumb.jpg")))

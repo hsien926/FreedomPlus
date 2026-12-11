@@ -73,6 +73,16 @@ class HVideoViewHolder : BaseHook() {
         @get:Synchronized
         @set:Synchronized
         var aweme: Aweme? = null
+
+        /**
+         * 当前选中（屏幕可见）的那一项。
+         *
+         * [aweme] 由 `getAweme` 写入，预加载项也会调用，容易被相邻视频覆盖；
+         * 分享链接下载需要「屏幕上正在看的这一条」，所以单独记录 onViewHolderSelected。
+         */
+        @get:Synchronized
+        @set:Synchronized
+        var selectedAweme: Aweme? = null
     }
 
     private val config get() = ConfigV1.get()
@@ -911,6 +921,12 @@ class HVideoViewHolder : BaseHook() {
     fun onViewHolderSelectedAfter(params: MethodParam, index: Int) {
         hookBlockRunning(params) {
             // XplerLog.d("onViewHolderSelected")
+            runCatching {
+                val holder = params.thisObject ?: return@runCatching
+                val current = holder.findFieldGetValue<Aweme> { type(Aweme::class.java) }
+                    ?: holder.findMethodInvoke<Aweme> { returnType(Aweme::class.java) }
+                if (current != null) selectedAweme = current
+            }.onFailure { XplerLog.e(it) }
             val container = getWidgetContainer(params)
             addOnDraw(container)
             refreshOptionBar(params)

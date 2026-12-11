@@ -18,6 +18,7 @@ import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.helper.TimerExitHelper
+import io.github.fplus.core.hook.logic.ClipboardLogic
 import io.github.fplus.plugin.injectRes
 import io.github.fplus.plugin.proxy.v1.PluginBridge
 import io.github.xpler.core.XplerHelper
@@ -149,6 +150,12 @@ class DouYinMain private constructor(private val app: Application) {
             KLogCat.setTag("Freedom+")
             // KLogCat.silence() //静默
 
+            // 分享链接下载：进程内全局剪贴板监听，只在前台生效。
+            // 原先由各页面在 onResume/onPause 注册注销，分享面板压住宿主页面或未挂 Hook
+            // 的页面（搜索等）都会漏触发，图文作品复制链接后没有任何反应。
+            XplerLog.i("[DouYinMain] 注册全局分享下载监听")
+            runCatching { ClipboardLogic.register(app) }.onFailure { XplerLog.e(it) }
+
             // 全局异常捕获工具
             val intent = Intent()
             val className = "${Constant.modulePackage}.activity.ErrorActivity"
@@ -183,11 +190,9 @@ class DouYinMain private constructor(private val app: Application) {
                     val steps: List<Pair<String, () -> Unit>> = listOf(
                         "HPhoneWindow" to { HPhoneWindow() },
                         "HActivity" to { HActivity() },
-                        // 主界面必须尽早挂载：分享链接下载依赖 HMainActivity.onResume
-                        // 注册剪贴板监听；晚于宿主 onResume 时，功能要等下一次切后台/
-                        // 回前台才生效（表现为「正常重启抖音后下载失效」）。
+                        // 主界面 Hook 尽早挂载：顶部/底部导航、沉浸与直播页处理都依赖
+                        // 宿主的 onCreate/onResume，晚于宿主首轮回调时本轮不生效。
                         "HMainActivity" to { HMainActivity() },
-                        "HDetailActivity" to { HDetailActivity() },
                         "HLandscapeFeedActivity" to { HLandscapeFeedActivity() },
                         "HLivePlayActivity" to { HLivePlayActivity() },
                         "HDisallowInterceptRelativeLayout" to { HDisallowInterceptRelativeLayout() },

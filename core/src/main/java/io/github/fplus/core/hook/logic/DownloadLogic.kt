@@ -1,10 +1,12 @@
 // Kotlin · DownloadLogic.kt · Android 7+ / Xposed · 视频图文音乐下载
 package io.github.fplus.core.hook.logic
 
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import com.freegang.extension.child
+import com.freegang.extension.findMethodInvoke
 import com.freegang.extension.need
 import com.freegang.extension.pureFileName
 import com.freegang.extension.pureName
@@ -21,6 +23,8 @@ import io.github.xpler.xapi.XposedBridge
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.CommentMediaResolver
+import io.github.fplus.core.hook.HVerticalViewPager
+import io.github.fplus.core.hook.HVideoViewHolder
 import io.github.webdav.WebDav
 import io.github.xpler.core.XplerLog
 import kotlinx.coroutines.CancellationException
@@ -39,6 +43,34 @@ class DownloadLogic(
         private val config get() = ConfigV1.get()
         private val webdav: WebDav get() = WebDav(config.webDavConfig)
         private var downloadNotifyId = 1
+
+        private const val MAIN_ACTIVITY = "com.ss.android.ugc.aweme.main.MainActivity"
+
+        /**
+         * 解析「当前正在浏览的作品」，供分享链接下载使用。
+         *
+         * 原实现只认 [HVideoViewHolder.aweme]（由 `VideoViewHolder.getAweme` 写入），
+         * 预加载项会覆盖它；图文 / 实况作品不走这条链路时拿到的是空值或相邻视频，
+         * 表现为复制链接后没有反应。这里按可靠性依次尝试：
+         *  1. 详情 / 横屏等页面：Activity 自身持有 aweme（原有入口）；
+         *  2. 信息流当前选中项（onViewHolderSelected 记录，屏幕上的那一条）；
+         *  3. 信息流 pager 当前项经 adapter 取出（数据驱动，不区分视频 / 图文）；
+         *  4. ViewHolder 最近一次 getAweme 的静态缓存（旧兜底）。
+         */
+        fun resolveCurrentAweme(activity: Activity?): Aweme? {
+            val from_activity = activity?.let { act ->
+                if (act.javaClass.name == MAIN_ACTIVITY) null else findAwemeFromActivity(act)
+            }
+            return from_activity
+                ?: HVideoViewHolder.selectedAweme
+                ?: HVerticalViewPager.currentAweme
+                ?: HVideoViewHolder.aweme
+                ?: activity?.let { findAwemeFromActivity(it) }
+        }
+
+        private fun findAwemeFromActivity(activity: Activity): Aweme? = runCatching {
+            activity.findMethodInvoke<Aweme> { returnType(Aweme::class.java) }
+        }.getOrNull()
     }
 
     private lateinit var mShortId: String
@@ -86,6 +118,8 @@ class DownloadLogic(
             }
         }.onFailure {
             XplerLog.e(it)
+            // 以前这里只写日志，用户侧表现为「点了没反应」；解析失败必须给出可见反馈
+            hook.showToast(context, "解析作品信息失败")
         }
     }
 

@@ -8,8 +8,6 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -26,7 +24,6 @@ import com.freegang.extension.is64BitDalvik
 import com.freegang.extension.parentView
 import com.freegang.extension.postRunning
 import com.freegang.extension.removeInParent
-import com.freegang.ktutils.app.KActivityUtils
 import com.freegang.ktutils.log.KLogCat
 import com.ss.android.ugc.aweme.homepage.ui.titlebar.MainTitleBar
 import com.ss.android.ugc.aweme.homepage.ui.view.MainTabStripScrollView
@@ -35,8 +32,6 @@ import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.ModuleSettingHelper
-import io.github.fplus.core.hook.logic.ClipboardLogic
-import io.github.fplus.core.hook.logic.DownloadLogic
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.hookClass
@@ -141,23 +136,6 @@ class HMainActivity : BaseHook() {
     }
 
     private val config get() = ConfigV1.get()
-    private val clipboardLogic = ClipboardLogic(this)
-
-    init {
-        // Android 17 上模块初始化可能晚于 MainActivity 首次 onResume，
-        // 此时 onResume hook 不会为当前实例触发，分享链接下载要等下一次切前台才生效。
-        // 这里补挂一次剪贴板监听；若 onResume 稍后正常触发，
-        // ClipboardLogic.addClipboardListener 内部会先去重，不会重复下载。
-        Handler(Looper.getMainLooper()).post {
-            runCatching {
-                val activity = KActivityUtils.getActiveActivity()
-                XplerLog.i("[HMainActivity] 挂载补挂检查 active=${activity?.javaClass?.name}")
-                activity ?: return@runCatching
-                if (activity.javaClass.name != TARGET_MAIN_ACTIVITY) return@runCatching
-                addClipboardListener(activity)
-            }.onFailure { XplerLog.e(it) }
-        }
-    }
 
     /**
      * 底部导航被「全屏沉浸」清成透明前的原始背景。
@@ -185,7 +163,7 @@ class HMainActivity : BaseHook() {
         // 不能直接写 MainActivity::class.java：该类来自 compileOnly 的 aweme 模块，
         // 类字面量由模块 ClassLoader 解析。Android 17 上模块 ClassLoader 未必能解析
         // 到宿主类，会抛 NoClassDefFoundError 并被 HookEntity 静默吞掉，表现为
-        // 主界面 Hook（分享链接下载）整体不生效。这里改走宿主 ClassLoader 按类名查找。
+        // 主界面 Hook（顶部/底部导航、沉浸、直播页处理）整体不生效。这里改走宿主 ClassLoader 按类名查找。
         return findClass(TARGET_MAIN_ACTIVITY)
     }
 
@@ -287,7 +265,6 @@ class HMainActivity : BaseHook() {
             isResumed = true
             XplerLog.i("[HMainActivity] onResume ${activity.javaClass.name}")
 
-            addClipboardListener(activity)
             initView(activity)
             attachLivePageWatcher(activity)
             is32BisTips(activity)
@@ -301,7 +278,6 @@ class HMainActivity : BaseHook() {
         hookBlockRunning(params) {
             isResumed = false
             detachLivePageWatcher()
-            removeClipboardListener(thisActivity)
             // 退到直播间/设置页等二级页面时，底部那条仍然可见，先把背景还原回去
             restoreBottomBarBackground()
             clearView()
@@ -309,24 +285,6 @@ class HMainActivity : BaseHook() {
         }.onFailure {
             XplerLog.e(it)
         }
-    }
-
-    private fun addClipboardListener(activity: Activity) {
-        if (!config.isDownload) return
-        if (!config.copyLinkDownload) return
-        XplerLog.i("[HMainActivity] 注册剪贴板监听 ${activity.javaClass.name}")
-
-        clipboardLogic.addClipboardListener(activity) { clipData, firstText ->
-            DownloadLogic(
-                this@HMainActivity,
-                activity,
-                HVideoViewHolder.aweme,
-            )
-        }
-    }
-
-    private fun removeClipboardListener(activity: Activity) {
-        clipboardLogic.removeClipboardListener(activity)
     }
 
     /**

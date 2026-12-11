@@ -35,7 +35,9 @@ object CommentMediaResolver {
 
     fun image_urls(image: Any): List<String> {
         // ImageUrlStruct 直接持有 List；CommentImageStruct 则包裹 UrlModel。
-        named_urls(image, listOf("downloadUrlList", "urlList")).takeIf { it.isNotEmpty() }?.let { return it }
+        // 图文作品优先取 urlList（展示原图），downloadUrlList 是官方「保存本地」的带水印版本，
+        // 只在 urlList 缺失时兜底。
+        named_urls(image, listOf("urlList", "downloadUrlList")).takeIf { it.isNotEmpty() }?.let { return it }
         for (name in listOf("originUrl", "downloadUrl", "mediumUrl", "cropUrl", "thumbUrl")) {
             val model = named_value(image, name) ?: continue
             named_urls(model, listOf("urlList", "url_list")).takeIf { it.isNotEmpty() }?.let { return it }
