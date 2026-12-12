@@ -49,6 +49,7 @@ v1.3.10 的应用进程内高刷机制参考：
 | AndroidX / Compose / Material | 见 `gradle/libs.versions.toml` | Apache-2.0 | 界面与基础组件 |
 | Kotlin 标准库与协程 | 1.8.10 | Apache-2.0 | 语言运行时 |
 | [Xposed API](https://github.com/LSPosed/LSPosed) | 82 | Apache-2.0 | **仅编译期依赖**（`compileOnly`），不随包分发 |
+| [Glide GIF 编码组件](https://github.com/bumptech/glide/tree/b9b33e60f24e2560126ca0113521396d0331e0bd/third_party/gif_encoder) | 3.8.0 | [原始许可与版权声明](core/src/main/assets/licenses/glide-3.8.0-gif-encoder.txt) | 仅使用 GIF 编码相关源码（LZWEncoder / NeuQuant / 帧写入适配），无 Glide 运行时依赖 |
 
 ## 五、关于抖音内部类的类型声明
 

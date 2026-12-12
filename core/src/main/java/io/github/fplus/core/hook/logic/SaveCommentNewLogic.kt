@@ -4,6 +4,7 @@ import android.content.Context
 import com.freegang.extension.child
 import com.freegang.extension.need
 import com.freegang.ktutils.media.KMediaUtils
+import com.freegang.ktutils.net.DownloadIntegrity
 import com.freegang.ktutils.net.KHttpUtils
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
@@ -39,6 +40,16 @@ class SaveCommentNewLogic {
                     hook.showToast(context, "保存失败!")
                 }
             }
+        }
+
+        // 实况图降级兜底：动轨不可用或封装失败时只保存静态主图，沿用评论图片原有目录与命名。
+        internal fun publishDownloadedStill(hook: BaseHook, context: Context, file: File, success_message: String) {
+            val parent = ConfigV1.getFreedomDir(context).child("picture").child("comment").need()
+            val target = File(parent, "${System.currentTimeMillis() / 1000}.png")
+            val saved = DownloadIntegrity.save(file.inputStream(), target, file.length())
+            KMediaUtils.notifyMediaUpdate(context, saved.absolutePath)
+            hook.showToast(context, success_message)
+            if (config.vibrate) hook.vibrate(context, 5L)
         }
 
         // 保存评论区视频
