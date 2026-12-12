@@ -1,20 +1,17 @@
-// Kotlin · CommentMotionSaveLogic.kt · Android 7+ · 评论实况下载、检验与相册发布
+// Kotlin · CommentMotionSaveLogic.kt · Android 7+ · 评论实况下载、检验与保存
 package io.github.fplus.core.hook.logic
 
-import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.media.MediaExtractor
 import android.media.MediaFormat
-import android.media.MediaScannerConnection
 import android.os.Build
-import android.os.Environment
-import android.os.ParcelFileDescriptor
-import android.provider.MediaStore
-import androidx.annotation.RequiresApi
+import com.freegang.extension.child
+import com.freegang.extension.need
 import com.freegang.ktutils.log.KLogCat
+import com.freegang.ktutils.media.KMediaUtils
 import com.freegang.ktutils.net.DownloadIntegrity
 import com.freegang.ktutils.net.KHttpUtils
 import io.github.fplus.core.base.BaseHook
@@ -28,19 +25,15 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal object CommentMotionSaveLogic {
     private const val TAG = "CommentMotionSave"
     private const val MAX_IMAGE_BYTES = 64L * 1024 * 1024
     private const val MAX_VIDEO_BYTES = 128L * 1024 * 1024
     private const val MAX_DECODE_PIXELS = 24_000_000L
-    private const val ALBUM_SUBDIR = "Freedom/comment"
     private val video_mimes = setOf("video/avc", "video/hevc", "video/av01")
 
     private data class RequestKey(val still: String, val video_id: String?, val video: String?)
@@ -112,11 +105,8 @@ internal object CommentMotionSaveLogic {
                         SaveCommentNewLogic.publishDownloadedStill(hook, context, still, "实况照片封装失败，仅保存了静态图片")
                         return@launchIO
                     }
-                    val written = if (Build.VERSION.SDK_INT >= 29) {
-                        publish_media_store(app, packed, output_name(), checkpoint)
-                    } else publish_legacy(app, packed, output_name(), checkpoint)
-                    if (!written) throw IOException("相册未收录实况文件")
-                    KLogCat.tagI(TAG, "相册写入完成；原图转JPEG=$converted，动轨=${original.mime} ${original.width}x${original.height} ${original.duration_us}us，音轨=${original.has_audio}，动轨字节=${layout.video_length}，兼容播放起点=${original.playback_start_us}us")
+                    publish(app, packed, output_name(), checkpoint)
+                    KLogCat.tagI(TAG, "下载目录写入完成；原图转JPEG=$converted，动轨=${original.mime} ${original.width}x${original.height} ${original.duration_us}us，音轨=${original.has_audio}，动轨字节=${layout.video_length}，兼容播放起点=${original.playback_start_us}us")
                     hook.showToast(context, "实况照片保存成功")
                     if (ConfigV1.get().vibrate) hook.vibrate(context, 5L)
                 } catch (cancelled: CancellationException) {
@@ -252,69 +242,10 @@ internal object CommentMotionSaveLogic {
     private fun output_name(): String = "MVIMG_${SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())}" +
         "_${UUID.randomUUID().toString().take(8)}MP.jpg"
 
-    @RequiresApi(29)
-    private fun publish_media_store(context: Context, packed: File, name: String, checkpoint: () -> Unit): Boolean {
-        val resolver = context.contentResolver
-        val length = packed.length()
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$ALBUM_SUBDIR/")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val row = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
-            ?: throw IOException("无法创建相册条目")
-        var published = false
-        try {
-            val descriptor = resolver.openFileDescriptor(row, "w") ?: throw IOException("无法写入相册条目")
-            ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use { out ->
-                packed.inputStream().use { input ->
-                    DownloadIntegrity.copyValidated(input, out, byteArrayOf(), length) { checkpoint() }
-                }
-                out.fd.sync()
-            }
-            val stored = resolver.openFileDescriptor(row, "r")?.use { it.statSize }
-            if (stored != length) throw IOException("相册内的实况文件长度不一致")
-            val actual_name = resolver.query(row, arrayOf(MediaStore.Images.Media.DISPLAY_NAME), null, null, null)
-                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            if (actual_name != name) throw IOException("相册改写了实况文件名")
-            checkpoint()
-            published = resolver.update(row, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) == 1
-            return published
-        } finally {
-            if (!published) runCatching { resolver.delete(row, null, null) }
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private suspend fun publish_legacy(context: Context, packed: File, name: String, checkpoint: () -> Unit): Boolean {
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), ALBUM_SUBDIR)
-        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("无法创建实况相册目录")
-        val temp = File.createTempFile(".freedom-motion-", ".part", dir)
-        val final = File(dir, name)
-        var moved = false
-        var indexed = false
-        try {
-            temp.outputStream().use { out ->
-                packed.inputStream().use { input ->
-                    DownloadIntegrity.copyValidated(input, out, byteArrayOf(), packed.length()) { checkpoint() }
-                }
-                out.fd.sync()
-            }
-            checkpoint()
-            if (final.exists() || !temp.renameTo(final)) throw IOException("无法发布实况照片")
-            moved = true
-            indexed = withTimeoutOrNull(10_000) {
-                suspendCancellableCoroutine<Boolean> { continuation ->
-                    MediaScannerConnection.scanFile(context, arrayOf(final.absolutePath), arrayOf("image/jpeg")) { _, uri ->
-                        if (continuation.isActive) continuation.resume(uri != null)
-                    }
-                }
-            } == true
-            return indexed
-        } finally {
-            temp.delete()
-            if (moved && !indexed) final.delete()
-        }
+    /** 统一写入下载目录；与视频、图片等媒体共用 Download/Freedom 根目录，便于集中维护与清理。 */
+    private fun publish(context: Context, packed: File, name: String, checkpoint: () -> Unit) {
+        val dir = ConfigV1.getFreedomDir(context).child("picture").child("comment").need()
+        val saved = DownloadIntegrity.save(packed.inputStream(), File(dir, name), packed.length()) { checkpoint() }
+        KMediaUtils.notifyMediaUpdate(context, saved.absolutePath)
     }
 }

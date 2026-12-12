@@ -66,6 +66,9 @@ class HCommentAudio : BaseHook() {
         /** 语音气泡宿主类全名（40.x 原生列表；强制初始化与重挂使用） */
         private const val AUDIO_CLASS_NAME = "com.ss.android.ugc.aweme.comment.audiocomment.ui.CommentCellAudioView"
 
+        /** TTVideoEngine 换流结果模型（SDK 未混淆；不依赖 DexKit 结果，启动早期即可直查） */
+        private const val VIDEO_MODEL_NAME = "com.ss.ttvideoengine.model.VideoModel"
+
         /** 评论区所在的作品详情页全名（重挂兜底的轮询锚点） */
         private const val DETAIL_ACTIVITY_NAME = "com.ss.android.ugc.aweme.detail.ui.DetailActivity"
 
@@ -114,7 +117,10 @@ class HCommentAudio : BaseHook() {
     override fun setTargetClass(): Class<*> {
         // 语音下载归属「表情包/评论区媒体保存」开关；开关关闭时整体跳过
         val enabled = runCatching { config.isEmojiDownload }.getOrDefault(false)
-        val audioClazz = DexkitBuilder.commentCellAudioViewClazz
+        // 优先按类名直查：该类在 41.x 未混淆，直查无需等待 DexKit 扫描，
+        // 让语音下载与评论图片/实况一样在启动早期就能用；DexKit 结果仅作兜底。
+        val audioClazz = runCatching { lparam.findClass(AUDIO_CLASS_NAME) }.getOrNull()
+            ?: DexkitBuilder.commentCellAudioViewClazz
         // 启动诊断日志：Android 17 等新环境下 HookEntity 会对 NoneHook 静默跳过 onInit，
         // 没有这条日志很难区分「开关关闭」与「类定位失败」。
         io.github.xpler.xapi.XposedBridge.log(
@@ -284,7 +290,9 @@ class HCommentAudio : BaseHook() {
 
         // ② 换流结果：VideoModel 的方法名在 41.3.0 已混淆（LIZ/LJFF 等），改为 hook 全部
         //    方法、按返回值内容识别；vid 与 URL 通常在同一个模型实例上先后出现，天然抗并发。
-        val videoModelClazz = DexkitBuilder.videoModelClazz
+        //    SDK 类未混淆，按类名直查即可，不再等待 DexKit 扫描结果。
+        val videoModelClazz = runCatching { lparam.findClass(VIDEO_MODEL_NAME) }.getOrNull()
+            ?: DexkitBuilder.videoModelClazz
         if (videoModelClazz == null) {
             KLogCat.tagW(TAG, "VideoModel 未找到, 语音地址采集降级")
             return
@@ -332,8 +340,7 @@ class HCommentAudio : BaseHook() {
     /**
      * 挂全局布局扫描锚点。
      *
-     * 语音 Hook 在抖音启动后约 60–90s 才挂载（等待 DexKit 扫描），评论面板若
-     * 先于挂载打开，气泡已绑定却没赶上 hook 时序——bind 不会再触发，徽章缺失。
+     * 评论面板可能在 Hook 挂载前就已打开（气泡已绑定、bind 不会再触发），
      * 这里在首个「挂载后绑定」的气泡上锚定 decor，此后窗口内任何布局变化
      * （滚动/动画/键盘）都会补扫「已绑定 vid 但没有图标」的气泡。
      */

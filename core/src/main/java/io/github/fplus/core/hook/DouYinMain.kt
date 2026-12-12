@@ -16,7 +16,6 @@ import com.freegang.ktutils.log.KLogCat
 import io.github.fplus.Constant
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
-import io.github.fplus.core.helper.HostRestart
 import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.helper.TimerExitHelper
 import io.github.fplus.core.hook.logic.ClipboardLogic
@@ -132,7 +131,9 @@ class DouYinMain private constructor(private val app: Application) {
             // 插件化注入
             XplerLog.i("[DouYinMain] init-step 2/5: PluginBridge/injectRes")
             PluginBridge.init(app, "com.ss.android.ugc.aweme.setting.ui.AboutActivity")
+            XplerLog.i("[DouYinMain] init-step 2.1/5: PluginBridge 完成")
             injectRes(app.resources)
+            XplerLog.i("[DouYinMain] init-step 2.2/5: injectRes 完成")
 
             // 模块设置跳转必须在 MainActivity.onCreate 之前就位：
             // 从模块 App 点「模块设置」时抖音可能刚被冷启动，此时 installHostHooks（60s 后）
@@ -140,15 +141,18 @@ class DouYinMain private constructor(private val app: Application) {
             // 阶段先补一个只负责该跳转的早期 Hook，正常期仍由 HMainActivity 接管（标记消费，
             // 不会重复跳转）。
             installEarlyModuleSettingHook()
+            XplerLog.i("[DouYinMain] init-step 2.3/5: 早期设置入口完成")
 
             // 全局Application
             KAppUtils.setApplication(app)
             KActivityUtils.register(app)
+            XplerLog.i("[DouYinMain] init-step 2.4/5: Application 工具完成")
 
             // 日志工具
             XplerLog.setTag("Freedom+")
             KLogCat.init(app)
             KLogCat.setTag("Freedom+")
+            XplerLog.i("[DouYinMain] init-step 2.5/5: 日志工具完成")
             // KLogCat.silence() //静默
 
             // 分享链接下载：进程内全局剪贴板监听，只在前台生效。
@@ -156,19 +160,14 @@ class DouYinMain private constructor(private val app: Application) {
             // 的页面（搜索等）都会漏触发，图文作品复制链接后没有任何反应。
             XplerLog.i("[DouYinMain] 注册全局分享下载监听")
             runCatching { ClipboardLogic.register(app) }.onFailure { XplerLog.e(it) }
-
-            // 宿主重启由主进程执行：设置页运行在插件进程，它自己结束进程杀不掉主进程，
-            // 会出现「重启了但设置不生效，必须从最近任务划掉」的现象。
-            if (XplerHelper.lparam.processName == app.packageName) {
-                XplerLog.i("[DouYinMain] 注册宿主重启监听(主进程)")
-                runCatching { HostRestart.register(app) }.onFailure { XplerLog.e(it) }
-            }
+            XplerLog.i("[DouYinMain] init-step 2.6/5: 剪贴板监听完成")
 
             // 全局异常捕获工具
             val intent = Intent()
             val className = "${Constant.modulePackage}.activity.ErrorActivity"
             intent.setClassName(Constant.modulePackage, className)
             KAppCrashUtils.init(app, "抖音异常退出!", intent)
+            XplerLog.i("[DouYinMain] init-step 2.7/5: 崩溃容错完成")
 
             // 高刷功能独立于抖音混淆类与 DexKit 结果。
             XplerLog.i("[DouYinMain] init-step 3/5: 高刷")
@@ -214,6 +213,10 @@ class DouYinMain private constructor(private val app: Application) {
                         "HDialog" to { HDialog() },
                         // 长按菜单同样尽早挂载：长按下载/隐藏入口依赖它
                         "HLongPressLayout" to { HLongPressLayout() },
+                        // 语音下载放在 searchBefore 最后挂载：类名直查不依赖 DexKit 结果，
+                        // 启动后 1 秒内即可用，不再等 DexKit 扫描完（约 60-90s）。
+                        // 放在最后是为了不与前面的宿主类 hook 争抢安装时机。
+                        "HCommentAudio" to { HCommentAudio() },
                     )
                     for ((name, block) in steps) {
                         XplerLog.i("[DouYinMain] searchBefore: $name")
@@ -258,7 +261,8 @@ class DouYinMain private constructor(private val app: Application) {
         // 每个 Hook 独立兜底：抖音 41.x 的类持续迁移/删除（如 DetailActivity、VerticalViewPager
         // 在部分机型/版本不可见），单个 Hook 在构造阶段抛异常时不能中断后续功能的挂载，
         // 否则排在后面的入口（如评论区语音下载）会被整体跳过。
-        // HMainActivity / HLongPressLayout 已在 searchBefore 早期挂载，这里不再重复注册。
+        // HMainActivity / HLongPressLayout / HCommentAudio 已在 searchBefore 早期挂载，
+        // 这里不再重复注册（[installHostHook] 幂等，调用会被直接跳过）。
 
         installHostHook("HCrashTolerance") { HCrashTolerance() }
         installHostHook("HSideBarNestedScrollView") { HSideBarNestedScrollView() }
@@ -267,7 +271,7 @@ class DouYinMain private constructor(private val app: Application) {
         installHostHook("HMainBottomPhotoTab") { HMainBottomPhotoTab() }
         installHostHook("HCommentListPageFragment") { HCommentListPageFragment() }
         installHostHook("HCommentFeedFragment") { HCommentFeedFragment() }
-        // 评论区语音下载（依赖 commentCellAudioView / videoModel 定位结果）
+        // 评论区语音下载已在 searchBefore 阶段早期挂载；此处仅作失败兜底重试
         installHostHook("HCommentAudio") { HCommentAudio() }
         installHostHook("HConversationFragment") { HConversationFragment() }
         installHostHook("HSeekBarSpeedModeBottomMask") { HSeekBarSpeedModeBottomMask() }

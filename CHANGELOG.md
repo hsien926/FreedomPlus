@@ -2,8 +2,8 @@
 
 ## 1.6.1 / 161
 
-- 新增评论区实况图保存：把静态照片与对应视频封装为 Android Motion Photo（Google Motion Photo 1.0 XMP），兼容相册可播放动态效果；动轨不可用或封装校验失败时降级为只保存静态主图。封装前后逐字节回验动轨数据，成品发布到 `Pictures/Freedom/comment/`。
-- 新增评论区 GIF 动图保存：评论场景表情支持把已验证的 HEIF 多帧序列转为多帧 GIF，保留帧顺序、播放速度、透明背景与循环次数；原生 GIF 校验后原样发布。GIF 表情改存相册 `Pictures/Freedom/emoji/`（API 29+ 走 MediaStore `IS_PENDING`，低版本走公共 Pictures + MediaScanner）。
+- 新增评论区实况图保存：把静态照片与对应视频封装为 Android Motion Photo（Google Motion Photo 1.0 XMP），兼容相册可播放动态效果；动轨不可用或封装校验失败时降级为只保存静态主图。封装前后逐字节回验动轨数据，成品保存到 `Download/Freedom/picture/comment/`。
+- 新增评论区 GIF 动图保存：评论场景表情支持把已验证的 HEIF 多帧序列转为多帧 GIF，保留帧顺序、播放速度、透明背景与循环次数；原生 GIF 校验后原样发布。GIF 表情保存到 `Download/Freedom/emoji/`，与其他表情路径一致。
 - 修复评论区大图保存读取图片状态异常：保存按钮改为读取构造器传入的评论浏览器实例状态，不再用临时 View 键或跨实例借用；多图且含实况时要求页码唯一确认，避免存错张。保存入口与形参来源收窄为宿主 `CommentFeedFragment`。
 - 评论图片识别新增 41.3.0 实况结构解析（`live_video` / `vid` / 原图地址）；`ImageUrlStruct` 图文附属视频的保存逻辑保持不变。
 - 非评论表情、静态 HEIC 与 WebP 动图仍按原路径 `Download/Freedom/emoji` 保存；不改变包名、既有配置与下载目录，不新增依赖与权限。

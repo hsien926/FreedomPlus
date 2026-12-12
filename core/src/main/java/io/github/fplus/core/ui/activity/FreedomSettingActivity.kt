@@ -1,15 +1,6 @@
 package io.github.fplus.core.ui.activity
 
-import android.app.ActivityManager
-import android.app.AlarmManager
-import android.app.PendingIntent
-import android.content.Context
-import android.content.Intent
-import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.Process
 import android.widget.Toast
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -84,8 +75,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import com.freegang.ktutils.app.KToastUtils
-import com.freegang.ktutils.log.KLogCat
-import io.github.fplus.Constant
 import io.github.fplus.core.config.EmojiAnimateFormat
 import io.github.fplus.core.helper.HighlightStyleBuilder
 import io.github.fplus.core.helper.HostRestart
@@ -306,15 +295,13 @@ class FreedomSettingActivity : XplerActivity() {
                     },
                     onConfirm = {
                         showRestartHostDialog = false
-                        // 重启交给模块主进程执行：设置页所在进程不一定能结束宿主主进程
-                        HostRestart.request(applicationContext)
                         KToastUtils.show(application, "正在重启抖音…")
-                        // 兜底：模块主进程没有响应时（2 秒后本页仍存活）由设置页自己重启
-                        Handler(Looper.getMainLooper()).postDelayed({ restartHost() }, 2000L)
+                        // 重建宿主主界面并清理宿主其它进程，让需要重启的设置生效
+                        HostRestart.request(applicationContext)
                     },
                 ) {
                     Text(
-                        text = "将彻底结束抖音的所有进程再重新启动，让所有需要重启的设置一次性生效。",
+                        text = "将重新加载抖音主界面并清理后台进程，让所有需要重启的设置一次性生效。",
                         style = MaterialTheme.typography.body1,
                     )
                 }
@@ -515,84 +502,6 @@ class FreedomSettingActivity : XplerActivity() {
                 )
             }
         }
-    }
-
-    /**
-     * 设置页本地兜底重启。
-     *
-     * 正常路径由模块主进程执行（[HostRestart.request]）；只有主进程没响应、
-     * 2 秒后本页仍存活时才会走到这里。
-     *
-     * 1. 先排好拉起闹钟（系统允许时用精确闹钟），再结束进程，保证进程结束后由系统重新启动；
-     * 2. 尽力结束宿主包内能看到的全部进程；
-     * 3. 只处理宿主包，模块 App 在独立进程，不会被这个操作影响。
-     */
-    private fun restartHost() {
-        val host = applicationContext
-        val package_name = hostPackageName()
-        val launch = runCatching {
-            host.packageManager.getLaunchIntentForPackage(package_name)
-        }.getOrNull()
-        if (launch == null) {
-            KToastUtils.show(host, "重启失败, 请手动重启抖音")
-            return
-        }
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-
-        val scheduled = runCatching {
-            val pending = PendingIntent.getActivity(
-                host,
-                0,
-                launch,
-                PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val alarm = host.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val trigger = System.currentTimeMillis() + 1000L
-            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()
-            if (exact) {
-                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC, trigger, pending)
-            } else {
-                alarm.set(AlarmManager.RTC, trigger, pending)
-            }
-        }.isSuccess
-
-        if (!scheduled) {
-            // 闹钟排不上时退回「先拉起再结束」，至少保证抖音能回来
-            runCatching { host.startActivity(launch) }
-        }
-
-        val am = host.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val my_pid = Process.myPid()
-        val other_pids = runCatching {
-            am.runningAppProcesses.orEmpty()
-                .filter { it.processName == package_name || it.processName.startsWith("$package_name:") }
-                .map { it.pid }
-                .filter { it != my_pid }
-        }.getOrDefault(emptyList())
-        // 兜底：后台进程清理（部分机型无权限，失败忽略）
-        runCatching { am.killBackgroundProcesses(package_name) }
-        KLogCat.tagI(
-            "Restart",
-            "彻底重启 $package_name: myPid=$my_pid 其他进程=$other_pids alarm=$scheduled",
-        )
-
-        other_pids.forEach { runCatching { Process.killProcess(it) } }
-        Process.killProcess(my_pid)
-    }
-
-    /**
-     * 宿主包名。
-     *
-     * 正常就是抖音；只有在极端情况下取不到宿主包（拿到模块自身包名）时才回退到
-     * 已安装的宿主包，避免误把模块 App 结束掉。
-     */
-    private fun hostPackageName(): String {
-        val current = applicationContext.packageName
-        if (current != Constant.modulePackage) return current
-        return Constant.scopes
-            .map { it.packageName }
-            .firstOrNull { runCatching { packageManager.getPackageInfo(it, 0) }.isSuccess }
-            ?: current
     }
 
     @Composable

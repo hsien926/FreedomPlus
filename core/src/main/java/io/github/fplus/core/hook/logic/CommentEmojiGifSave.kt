@@ -1,14 +1,7 @@
 // Kotlin · CommentEmojiGifSave.kt · Android API 24+ · 评论表情原生保存/HEIF 转 GIF
 package io.github.fplus.core.hook.logic
 
-import android.content.ContentValues
 import android.content.Context
-import android.media.MediaScannerConnection
-import android.os.Build
-import android.os.Environment
-import android.os.ParcelFileDescriptor
-import android.provider.MediaStore
-import androidx.annotation.RequiresApi
 import com.freegang.extension.child
 import com.freegang.extension.need
 import com.freegang.ktutils.io.FileKind
@@ -27,14 +20,11 @@ import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal object CommentEmojiGifSave {
     private const val TAG = "CommentEmojiGifSave"
@@ -84,10 +74,10 @@ internal object CommentEmojiGifSave {
                             val gif = if (plan != null) encode(source, plan, work, checkpoint) else source
                             val info = EmojiGifCheck.inspect(gif, checkpoint)
                             if (plan != null) verify_plan(info, plan)
-                            record_stage("发布相册")
+                            record_stage("写入下载目录")
                             val name = "Emoji_${System.currentTimeMillis()}_${token.take(8)}.gif"
                             publish_gif(app, gif, name, checkpoint)
-                            KLogCat.tagI(TAG, "GIF 已发布；来源=${if (plan != null) "HEIF" else "GIF"}，文件=$name，尺寸=${info.width}x${info.height}，帧数=${info.frames.size}，总延迟=${info.frames.sumOf { it.delay_cs }}cs，循环=${info.repeat}，透明=${info.frames.any { it.transparent }}")
+                            KLogCat.tagI(TAG, "GIF 已保存；来源=${if (plan != null) "HEIF" else "GIF"}，文件=$name，尺寸=${info.width}x${info.height}，帧数=${info.frames.size}，总延迟=${info.frames.sumOf { it.delay_cs }}cs，循环=${info.repeat}，透明=${info.frames.any { it.transparent }}")
                             if (info.frames.size > 1) "GIF 动图保存成功" else "已原样保存单帧 GIF"
                         } else {
                             record_stage("保存原图")
@@ -106,7 +96,7 @@ internal object CommentEmojiGifSave {
                         KLogCat.tagI(TAG, "表情保存失败；阶段=$stage，异常=${error.javaClass.simpleName}")
                         val message = when (stage) {
                             "验证源媒体", "解码或编码动画", "验证原生 GIF" -> "动图保存失败：无法完整提取或验证动画"
-                            "发布相册" -> "GIF 相册写入失败，未留下半成品"
+                            "写入下载目录" -> "GIF 保存失败，未留下半成品"
                             "下载" -> "表情下载失败或文件过大"
                             else -> "表情保存失败"
                         }
@@ -152,57 +142,11 @@ internal object CommentEmojiGifSave {
         ) throw IOException("生成 GIF 的帧、画布或循环与原动画不符")
     }
 
-    private suspend fun publish_gif(context: Context, file: File, name: String, check: () -> Unit) {
-        if (Build.VERSION.SDK_INT >= 29) {
-            publish_pending(context, file, name, check)
-            return
-        }
+    /** 统一写入下载目录的表情子目录；与视频等媒体共用 Download/Freedom 根目录，便于集中维护与清理。 */
+    private fun publish_gif(context: Context, file: File, name: String, check: () -> Unit) {
         val dir = ConfigV1.getFreedomDir(context).child("emoji").need()
         val written = DownloadIntegrity.save(file.inputStream(), File(dir, name), file.length()) { check() }
-        var indexed = false
-        try {
-            indexed = withTimeoutOrNull(10_000) {
-                suspendCancellableCoroutine<Boolean> { continuation ->
-                    MediaScannerConnection.scanFile(context, arrayOf(written.absolutePath), arrayOf("image/gif")) { _, uri ->
-                        if (continuation.isActive) continuation.resume(uri != null)
-                    }
-                }
-            } == true
-            if (!indexed) throw IOException("相册未收录 GIF")
-        } finally {
-            if (!indexed) written.delete()
-        }
-    }
-
-    @RequiresApi(29)
-    private fun publish_pending(context: Context, file: File, name: String, check: () -> Unit) {
-        val resolver = context.contentResolver
-        val media = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val fields = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, name)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/gif")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Freedom/emoji/")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
-        val row = resolver.insert(media, fields) ?: throw IOException("无法创建 GIF 相册条目")
-        var published = false
-        try {
-            val fd = resolver.openFileDescriptor(row, "w") ?: throw IOException("无法写入 GIF")
-            ParcelFileDescriptor.AutoCloseOutputStream(fd).use { output ->
-                file.inputStream().use { input -> DownloadIntegrity.copyValidated(input, output, byteArrayOf(), file.length()) { check() } }
-                output.fd.sync()
-            }
-            if (resolver.openFileDescriptor(row, "r")?.use { it.statSize } != file.length()) {
-                throw IOException("相册中的 GIF 长度不一致")
-            }
-            check()
-            if (resolver.update(row, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) != 1) {
-                throw IOException("GIF 相册发布未完成")
-            }
-            published = true
-        } finally {
-            if (!published) runCatching { resolver.delete(row, null, null) }
-        }
+        KMediaUtils.notifyMediaUpdate(context, written.absolutePath)
     }
 
     private class LimitedOutput(output: OutputStream) : FilterOutputStream(output) {
