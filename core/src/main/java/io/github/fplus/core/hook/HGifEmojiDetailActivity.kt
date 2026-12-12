@@ -65,6 +65,7 @@ class HGifEmojiDetailActivity : BaseHook() {
                             hook = this@HGifEmojiDetailActivity,
                             context = context,
                             urlList = urlList,
+                            comment_animation = true,
                         )
                     }
                 }
