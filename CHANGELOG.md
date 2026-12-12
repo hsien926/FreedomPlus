@@ -1,5 +1,14 @@
 # 当前版本变更
 
+## 1.6.1 / 161
+
+- 新增评论区实况图保存：把静态照片与对应视频封装为 Android Motion Photo（Google Motion Photo 1.0 XMP），兼容相册可播放动态效果；动轨不可用或封装校验失败时降级为只保存静态主图。封装前后逐字节回验动轨数据，成品发布到 `Pictures/Freedom/comment/`。
+- 新增评论区 GIF 动图保存：评论场景表情支持把已验证的 HEIF 多帧序列转为多帧 GIF，保留帧顺序、播放速度、透明背景与循环次数；原生 GIF 校验后原样发布。GIF 表情改存相册 `Pictures/Freedom/emoji/`（API 29+ 走 MediaStore `IS_PENDING`，低版本走公共 Pictures + MediaScanner）。
+- 修复评论区大图保存读取图片状态异常：保存按钮改为读取构造器传入的评论浏览器实例状态，不再用临时 View 键或跨实例借用；多图且含实况时要求页码唯一确认，避免存错张。保存入口与形参来源收窄为宿主 `CommentFeedFragment`。
+- 评论图片识别新增 41.3.0 实况结构解析（`live_video` / `vid` / 原图地址）；`ImageUrlStruct` 图文附属视频的保存逻辑保持不变。
+- 非评论表情、静态 HEIC 与 WebP 动图仍按原路径 `Download/Freedom/emoji` 保存；不改变包名、既有配置与下载目录，不新增依赖与权限。
+- 三项评论媒体改动仅在小米澎湃 OS 4 环境完成真机测试，本维护线合入后尚未进行真机验收；其他品牌、机型与系统版本请自行测试。核心 JVM 回归 221 项通过。
+
 ## 1.6.0 / 160
 
 - 适配抖音 41.3.0 语音播放链路：真机验证该版本语音播放完全不回调 `TTVideoEngine` / `VideoModel` / `MediaPlayer`（纯 native 管线）；绑定阶段解析 `CommentAudioStruct` 自带的 VOD 换流 JSON（`video_list[0].main_url`）获得直链，并捕获 `AudioPlayer` 引擎实例与宿主媒体缓存（cachev2 `.mdl` 即完整音频容器）作为无 JSON 时的兜底。
@@ -35,4 +44,4 @@
 - 199 项 JVM、8 项 Python 回归通过；修订逻辑已有 15 次首条评论真机复制与设置入口对照。重命名包的 DEX 与该验证包完全一致，本轮未再次部署手机。
 - 工作区只保留当前修订所需源码、工具、配置、交付物和精简证据；历史版本及一次性诊断材料清理。
 
-本文件仅记录现用版本。上游来源、版权与依赖许可见[NOTICE](<NOTICE.md>)；Git 历史保留，本版源码对应 `libxposed-102` 分支（发布时打 `v1.6.0` 标签），发布文件见 [GitHub Release](https://github.com/LittleOrange-i/FreedomPlus/releases)。
+本文件仅记录现用版本。上游来源、版权与依赖许可见[NOTICE](<NOTICE.md>)；Git 历史保留，本版源码对应 `libxposed-102` 分支（发布时打 `v1.6.1` 标签），发布文件见 [GitHub Release](https://github.com/LittleOrange-i/FreedomPlus/releases)。

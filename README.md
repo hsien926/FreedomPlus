@@ -1,25 +1,25 @@
 # FreedomPlus
 
-**抖音功能增强模块 · Xposed / LSPosed · v1.6.0（versionCode 160）**
+**抖音功能增强模块 · Xposed / LSPosed · v1.6.1（versionCode 161）**
 
-[![版本](https://img.shields.io/badge/version-1.6.0-blue)](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0)
+[![版本](https://img.shields.io/badge/version-1.6.1-blue)](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.1)
 [![构建](https://github.com/LittleOrange-i/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/LittleOrange-i/FreedomPlus/actions/workflows/build.yml)
 [![Android](https://img.shields.io/badge/Android-7.0%2B-green)](#环境与适配)
 [![许可](https://img.shields.io/badge/license-GPL--3.0-blue)](<LICENSE>)
 
 FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播放、手势调整、广告处理、定时退出、WebDAV 媒体上传及实验性高刷新率支持。
 
-**1.6.0 本次重点：** 迁移到 libxposed 现代 API 102（需要支持该 API 的框架，详见[迁移说明](<docs/迁移-libxposed-102.md>)）；修复「模块设置」入口落到抖音「关于」页的问题；新增语音气泡下载入口（右缘图标 / 长按气泡），41.3.0 起绑定即解析直链。
+**1.6.1 本次重点：** 新增评论区实况图保存（封装为 Android Motion Photo）与 GIF 动图保存（HEIF 动画序列转 GIF），并修复评论区大图保存读取图片状态异常。框架要求与 1.6.0 一致：需要支持 libxposed 现代 API 101+ 的框架，详见[迁移说明](<docs/迁移-libxposed-102.md>)。
 
 本项目基于 [xiaodesetingyongzhanghao/FreedomPlus](https://github.com/xiaodesetingyongzhanghao/FreedomPlus) 二次修改维护。保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](<NOTICE.md>)。
 
-## 下载 v1.6.0
+## 下载 v1.6.1
 
-正式 APK、完整源码 ZIP 与 SHA-256 校验文件随 [v1.6.0 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0) 发布；CI 产物仅用于测试，不作为安装包分发。
+正式 APK、完整源码 ZIP 与 SHA-256 校验文件随 [v1.6.1 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.1) 发布；CI 产物仅用于测试，不作为安装包分发。
 
-[本版 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0) · [最新版本](https://github.com/LittleOrange-i/FreedomPlus/releases/latest) · [发布说明](<docs/发布说明-v1.6.0.md>) · [更新日志](<CHANGELOG.md>) · [问题反馈](https://github.com/LittleOrange-i/FreedomPlus/issues)
+[本版 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.1) · [最新版本](https://github.com/LittleOrange-i/FreedomPlus/releases/latest) · [发布说明](<docs/发布说明-v1.6.1.md>) · [更新日志](<CHANGELOG.md>) · [问题反馈](https://github.com/LittleOrange-i/FreedomPlus/issues)
 
-> 本次版本为 **1.6.0 / 160**。**框架要求有变化**：需要支持 libxposed 现代 API 101+ 的框架（LSPosed 1.9+ 现代 API / Vector 2.x），仅实现旧 Xposed API 的框架不再加载本模块。同签名旧版可覆盖安装并保留配置；不同来源的签名包、Debug 包不能直接覆盖本维护线正式包。
+> 本次版本为 **1.6.1 / 161**。框架要求与 1.6.0 一致：需要支持 libxposed 现代 API 101+ 的框架（LSPosed 1.9+ 现代 API / Vector 2.x），仅实现旧 Xposed API 的框架不再加载本模块。同签名旧版可覆盖安装并保留配置；不同来源的签名包、Debug 包不能直接覆盖本维护线正式包。
 
 ## 安装与启用
 
@@ -34,35 +34,32 @@ FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播�
 
 详细步骤见[安装与激活](<docs/安装与激活.md>)。“清空下载目录”操作会同时清除配置与下载内容，**不是升级步骤**。
 
-## 1.6.0 变更了什么
+## 1.6.1 变更了什么
 
 | 变更 | 说明 |
 |---|---|
-| 迁移到 libxposed 现代 API 102 | 入口改为 `XposedModule` + `META-INF/xposed` 元数据；新增内部适配层，业务 Hook 逻辑零改写。**框架要求提升为 API 101+**，旧框架不再加载 |
-| 修复「模块设置」入口 | 从模块 App 点设置不再落到抖音「关于」页；冷启动、抖音已运行（`onNewIntent`）、插件代理被宿主重写三条路径全部兜住 |
-| 语音气泡下载入口 | 语音气泡右缘新增下载图标，点击或长按气泡即可保存；仅纯语音评论显示，带图/视频评论不显示 |
-| 适配抖音 41.3.0 语音直链 | 41.3.0 起评论数据自带换流 JSON，绑定即解析直链、无需先播放；直链缺失时按引擎路径记录与宿主媒体缓存兜底 |
-| 41.x 兼容 | 包内适配列表加入 41.3.0；修复 Vector 引擎下模块可能不启动（异步消息兑底入口） |
-| 界面与手势 | 全屏沉浸与底部导航控制、手势误触复确认、控制栏关键字过滤、评论列表扫描优化（继承自未发布的 1.5.x 修订，随本版一并发布） |
+| 评论区实况图保存 | 静态照片与对应视频封装为 Android Motion Photo，兼容相册可播放动态效果；动轨不可用或封装校验失败时只保存静态主图 |
+| 评论区 GIF 动图保存 | 评论表情的 HEIF 动画序列转为多帧 GIF，保留帧顺序、速度、透明背景与循环次数；原生 GIF 校验后原样保存 |
+| 评论大图保存修复 | 保存改为按当前评论浏览器实例取图；多图且含实况时要求页码确认，避免存错张 |
+| 保存位置 | 实况图 `Pictures/Freedom/comment/`，GIF 表情 `Pictures/Freedom/emoji/`；其余评论媒体仍为 `Download/Freedom` |
 
-**不改变包名、既有配置与下载目录；不新增依赖或权限。**
+**不改变包名、既有配置与下载目录分类；不新增依赖或权限。**
 
 ### 验证范围
 
-本版核心改动在 **Android 11 / Vector v2.2 / 抖音 41.3.0** 真机上验证：
+本版三项评论媒体改动沿用上游在小米澎湃 OS 4 环境的真机测试结论；本维护线合入后仅完成代码级验证，尚未做真机验收：
 
 | 用例 | 结果 |
 |---|---|
-| libxposed 102 迁移：宿主 Hook 挂载 | 225 个 Hook 安装 0 失败 |
-| 模块设置入口：冷启动 / 进程已热重复进入 | 均进入模块设置页，无重复跳转 |
-| Debug 与 R8 Release 双变体 | 均正常工作（R8 需保留适配层，详见迁移说明） |
-| 核心 JVM 回归 / Python APK 校验器回归 | 全部通过 |
+| 核心 JVM 回归 | 221 项通过 |
+| Debug 构建 | 通过 |
+| 实况图 / GIF 表情真机保存 | 待本维护线真机验收 |
 
-语音气泡下载入口与直链解析已在真机可用；41.3.0 起绑定即解析直链，无需先播放；直链缺失时按本地缓存兜底，均未命中才提示先播放。以上不扩展为所有机型、抖音版本或全部功能均已验证，1.4.0 的历史验证记录见[发布说明](<docs/发布说明-v1.6.0.md>)与 Git 历史。
+1.6.0 的迁移与语音下载验证记录见[发布说明 v1.6.0](<docs/发布说明-v1.6.0.md>)与 Git 历史。以上不扩展为所有机型、抖音版本或全部功能均已验证。
 
 ## 功能总览
 
-以下为当前保留的功能，不将继承功能全部算作 1.6.0 新增。部分功能依赖抖音内部版本，具体边界见[已知限制](<docs/已知限制.md>)。
+以下为当前保留的功能，不将继承功能全部算作 1.6.1 新增。部分功能依赖抖音内部版本，具体边界见[已知限制](<docs/已知限制.md>)。
 
 ### 媒体下载与保存
 
@@ -70,10 +67,10 @@ FreedomPlus 在抖音内提供媒体下载、界面精简、清爽与沉浸播�
 - 播放源提供 `Auto` / `H264` / `H265` 优先级，地址缺失时降级处理，不重新编码视频。
 - 自定义文件名、按创作者建目录；进度可在弹窗或通知栏显示。
 - 可启用“分享 → 复制链接”唤起下载选择。
-- 保存评论区图片 / 视频、语音消息、表情包及相关表情，支持可选震动反馈与媒体库刷新。
+- 保存评论区图片 / 视频、实况图、GIF 动图、语音消息、表情包及相关表情，支持可选震动反馈与媒体库刷新。
 - 部分 VVIC / HEIC 图文可使用宿主解码器转为 JPEG，转换依赖解码器可用性。
 
-默认目录为外置存储器 **`Download/Freedom`**，按视频、图片、音乐、表情等类型分类；评论语音保存在 `audio` 子目录，与背景音乐同一逻辑。语音消息入口跟随「保存表情包/评论区媒体」开关：语音气泡右缘的下载图标点击保存，或长按语音气泡直接保存（仅纯语音评论显示）；41.3.0 起评论数据自带换流结果，绑定即得直链、**无需先播放**；保存文件名为 `昵称_voice_<时间戳>`；直链缺失的版本按播放器路径记录与宿主缓存直取兜底。
+默认目录为外置存储器 **`Download/Freedom`**，按视频、图片、音乐、表情等类型分类；评论语音保存在 `audio` 子目录，与背景音乐同一逻辑。语音消息入口跟随「保存表情包/评论区媒体」开关：语音气泡右缘的下载图标点击保存，或长按语音气泡直接保存（仅纯语音评论显示）；41.3.0 起评论数据自带换流结果，绑定即得直链、**无需先播放**；保存文件名为 `昵称_voice_<时间戳>`；直链缺失的版本按播放器路径记录与宿主缓存直取兜底。评论实况图保存为相册中的 `Pictures/Freedom/comment/`（Motion Photo），评论 GIF 表情保存到 `Pictures/Freedom/emoji/`。
 
 ### 界面、清爽模式与沉浸播放
 
@@ -180,13 +177,13 @@ Release 构建需自行提供签名配置；仓库与源码 ZIP 不含签名密�
 
 ## 校验与反馈
 
-包名：`io.github.fplus` · 版本资产：`1.6.0-160`。每个版本安装包的 SHA-256 以 Release 附带的校验文件为准；正式签名证书沿用的本维护线密钥，证书 SHA-256：
+包名：`io.github.fplus` · 版本资产：`1.6.1-161`。每个版本安装包的 SHA-256 以 Release 附带的校验文件为准；正式签名证书沿用的本维护线密钥，证书 SHA-256：
 
 ```text
 d95f4b5986005e90e98a074ac4c918ccd63af338202bbfd81d8e0607b67d8874
 ```
 
-完整源码、相对上一版本的补丁、配套 R8 映射和校验文件放在[本版 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.0)。反馈时在 [Issues](https://github.com/LittleOrange-i/FreedomPlus/issues) 提供设备 / 系统版本、抖音版本、Xposed 框架及版本、作用域、功能开关、复现步骤及必要的脱敏日志。
+完整源码、相对上一版本的补丁、配套 R8 映射和校验文件放在[本版 Release](https://github.com/LittleOrange-i/FreedomPlus/releases/tag/v1.6.1)。反馈时在 [Issues](https://github.com/LittleOrange-i/FreedomPlus/issues) 提供设备 / 系统版本、抖音版本、Xposed 框架及版本、作用域、功能开关、复现步骤及必要的脱敏日志。
 
 ## 来源与许可
 
