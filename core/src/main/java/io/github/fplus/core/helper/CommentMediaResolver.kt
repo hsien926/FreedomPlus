@@ -49,14 +49,22 @@ object CommentMediaResolver {
         } ?: emptyList()
     }
 
-    fun comment_video_urls(image: Any): List<String> {
-        val video = fields_of(image).firstNotNullOfOrNull { field ->
-            value_of(image, field)?.takeIf { it.javaClass.name.endsWith("CommentImageLiveVideoStruct") }
-        } ?: return emptyList()
-        named_urls(video, listOf("urlList", "url_list")).takeIf { it.isNotEmpty() }?.let { return it }
-        // 混淆字段只接受 HTTP 地址列表，不能让其它非空列表挡住真实视频列表。
-        return fields_of(video).firstNotNullOfOrNull { field ->
-            urls(value_of(video, field)).takeIf { it.isNotEmpty() }
-        } ?: emptyList()
+    fun comment_motion(image: Any): CommentMotion? {
+        // 抖音 41.3.0：CommentImageStruct.g -> live_video；b -> url_list；a -> vid。
+        val video = listOf("liveVideo", "live_video", "g").firstNotNullOfOrNull { field ->
+            named_value(image, field)?.takeIf(::is_comment_motion)
+        } ?: fields_of(image).mapNotNull { field ->
+            value_of(image, field)?.takeIf(::is_comment_motion)
+        }.distinct().singleOrNull() ?: return null
+        val video_id = listOf("vid", "a").firstNotNullOfOrNull { field ->
+            (named_value(video, field) as? String)?.takeIf { it.isNotBlank() }
+        }
+        val origin_urls = listOf("originUrl", "a", "downloadUrl", "f").flatMap { field ->
+            named_value(image, field)?.let { model -> named_urls(model, listOf("urlList", "url_list")) }.orEmpty()
+        }.distinct()
+        return CommentMotion(video_id, named_urls(video, listOf("urlList", "url_list", "b")), origin_urls)
     }
+
+    private fun is_comment_motion(value: Any): Boolean =
+        value.javaClass.name.endsWith("CommentImageLiveVideoStruct")
 }
