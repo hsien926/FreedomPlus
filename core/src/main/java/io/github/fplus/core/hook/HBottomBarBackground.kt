@@ -2,9 +2,11 @@ package io.github.fplus.core.hook
 
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import com.freegang.extension.forEachChild
+import com.ss.android.ugc.aweme.kiwi.model.QModel
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.xpler.core.XplerLog
@@ -13,6 +15,8 @@ import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.hookClass
 import io.github.xpler.core.lparam
 import java.lang.reflect.Method
+import java.util.Collections
+import java.util.WeakHashMap
 
 /**
  * 底 bar（相关搜索 / 上升热点等）背景透明。
@@ -21,20 +25,26 @@ import java.lang.reflect.Method
  * （HotSpotYellowBarProvider / FeedBottomLongRelatedBarProvider …），
  * 背景统一由 FeedCommonBottomBarPresenter 刷。
  *
+ * 40.3.0 起「相关搜索」改由 FeedSearchBaseBarPresenter 绑定（FeedNormalSearchBarModule /
+ * FeedCommonPrioritySearchBarModule），背景来自布局本身，不再经过 FeedCommonBottomBarPresenter。
+ *
  * 两条生效路径（真机验证）：
- * 1. presenter 回调后清一次 + 两拍延迟补清 —— 覆盖「上升热点」；
- * 2. 「相关搜索」会在清完之后继续调用 view.setBackgroundColor 把半透明黑刷回去，
- *    清背景永远追不上，所以直接拦截 View 的背景设置：凡是落在底 bar 槽位（id 名 bs）内的
- *    宽条 View，一律强制透明。
+ * 1. presenter 回调后清一次 + 两拍延迟补清 —— 覆盖「上升热点」及 40.3.0 的相关搜索；
+ * 2. 部分底 bar 会在清完之后继续调用 view.setBackgroundColor / setBackground 把背景刷回去，
+ *    清背景永远追不上，所以同时拦截 View 的背景设置：凡是 presenter 传进来的 bar 视图
+ *    （或其子树）内的宽条 View，一律强制透明。40.3.0 资源 id 名已混淆，不能按 id 名判断，
+ *    这里用 presenter 传入的 View 对象身份做弱引用登记。
  */
 class HBottomBarBackground : BaseHook() {
     companion object {
         private const val PRESENTER = "com.ss.android.ugc.aweme.feed.bottombar.FeedCommonBottomBarPresenter"
+        private const val SEARCH_BAR_PRESENTER = "com.ss.android.ugc.aweme.feed.quick.presenter.FeedSearchBaseBarPresenter"
         private const val BOTTOM_BAR_INFO = "BottomBarInfo"
+        private const val BOTTOM_BAR_CONTAINER = "BottomBarContainer"
         private const val MAX_DEPTH = 16
 
         /** 向上清理的祖先层数 */
-        private const val MAX_ANCESTOR_LEVELS = 4
+        private const val MAX_ANCESTOR_LEVELS = 6
 
         /** 祖先高度上限：超过这个高度说明已经到容器层，停止清理 */
         private const val MAX_ANCESTOR_HEIGHT_PX = 480
@@ -45,12 +55,17 @@ class HBottomBarBackground : BaseHook() {
 
     private val config get() = ConfigV1.get()
 
+    /** presenter 传进来的 bar 根视图（弱引用，避免持有已销毁页面） */
+    private val trackedBars: MutableMap<View, Boolean> =
+        Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+
     override fun setTargetClass(): Class<*> {
         return findClass(PRESENTER)
     }
 
     init {
         hookPresenter()
+        hookSearchBarPresenter()
         hookBackgroundSetter()
     }
 
@@ -63,7 +78,9 @@ class HBottomBarBackground : BaseHook() {
                 onAfter {
                     hookBlockRunning(this) {
                         val currentMethod = method as? Method ?: return@hookBlockRunning
-                        if (currentMethod.parameterTypes.none { it.name.endsWith(BOTTOM_BAR_INFO) }) {
+                        if (currentMethod.parameterTypes.none {
+                                it.name.endsWith(BOTTOM_BAR_INFO) || it.name.endsWith(BOTTOM_BAR_CONTAINER)
+                            }) {
                             return@hookBlockRunning
                         }
 
@@ -71,26 +88,7 @@ class HBottomBarBackground : BaseHook() {
                             ?: args.firstOrNull { it is View } as? View
                             ?: return@hookBlockRunning
 
-                        // 「视频控件」透明度：底 bar（相关搜索 / 上升热点）也算视频控件，
-                        // 否则左下角简介已半透明、只有这一行还是纯白。
-                        applyTranslucency(barView)
-
-                        if (!config.isImmersive || config.isRelatedSearchOpaque) {
-                            return@hookBlockRunning
-                        }
-
-                        applyTransparent(barView)
-
-                        RETRY_DELAYS.forEach { delayMs ->
-                            barView.postDelayed({
-                                runCatching {
-                                    applyTranslucency(barView)
-                                    if (config.isImmersive && !config.isRelatedSearchOpaque) {
-                                        applyTransparent(barView)
-                                    }
-                                }.onFailure { XplerLog.e(it) }
-                            }, delayMs)
-                        }
+                        runOnMain { handleBarView(barView) }
                     }.onFailure {
                         XplerLog.e(it)
                     }
@@ -98,6 +96,65 @@ class HBottomBarBackground : BaseHook() {
             }
         }.onFailure {
             XplerLog.e(it)
+        }
+    }
+
+    /**
+     * 40.3.0 的相关搜索条由 FeedSearchBaseBarPresenter 绑定，不再走 FeedCommonBottomBarPresenter。
+     * 绑定方法签名是 (QModel, View)：40.3.0 叫 LJJIL，38.6 叫 onAsyncBind，因此按参数类型而不是方法名匹配，
+     * 避免后续版本混淆改名后再次失效。
+     */
+    private fun hookSearchBarPresenter() {
+        runCatching {
+            lparam.hookClass(SEARCH_BAR_PRESENTER)
+                .methodAllByParamTypes(QModel::class.java, View::class.java) {
+                    onAfter {
+                        hookBlockRunning(this) {
+                            val barView = args.firstOrNull { it is View } as? View
+                                ?: return@hookBlockRunning
+                            runOnMain { handleBarView(barView) }
+                        }.onFailure { XplerLog.e(it) }
+                    }
+                }
+        }.onFailure {
+            XplerLog.e(it)
+        }
+    }
+
+    /** FeedKtAsyncPresenter.asyncBind 在 HandlerThread 上回调，View 操作必须切回主线程 */
+    private fun runOnMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runCatching(block).onFailure { XplerLog.e(it) }
+        } else {
+            handler.post {
+                runCatching(block).onFailure { XplerLog.e(it) }
+            }
+        }
+    }
+
+    private fun handleBarView(barView: View) {
+        markTracked(barView)
+
+        // 「视频控件」透明度：底 bar（相关搜索 / 上升热点）也算视频控件，
+        // 否则左下角简介已半透明、只有这一行还是纯白。
+        applyTranslucency(barView)
+
+        if (!config.isImmersive || config.isRelatedSearchOpaque) {
+            return
+        }
+
+        applyTransparent(barView)
+
+        RETRY_DELAYS.forEach { delayMs ->
+            barView.postDelayed({
+                runCatching {
+                    markTracked(barView)
+                    applyTranslucency(barView)
+                    if (config.isImmersive && !config.isRelatedSearchOpaque) {
+                        applyTransparent(barView)
+                    }
+                }.onFailure { XplerLog.e(it) }
+            }, delayMs)
         }
     }
 
@@ -144,7 +201,7 @@ class HBottomBarBackground : BaseHook() {
     }
 
     /**
-     * 只处理「宽条、且祖先里有 id 名 bs（底 bar 槽位）」的 View。
+     * 只处理「宽条、且属于已登记的底 bar（presenter 传入的 View 或它的子树）」的 View。
      * 先做尺寸过滤，避免在 inflate 阶段对成百上千个 View 反复走父链。
      */
     private fun shouldForceTransparent(view: View): Boolean {
@@ -152,14 +209,22 @@ class HBottomBarBackground : BaseHook() {
         if (view.height !in 60..220) return false
         if (view.width < view.resources.displayMetrics.widthPixels * 0.8f) return false
 
-        var node: Any? = view
+        var node: View? = view
         var level = 0
-        while (node is View && level < 12) {
-            if (idName(node) == "bs") return true
-            node = node.parent
+        while (node != null && level < 12) {
+            if (isTracked(node)) return true
+            node = node.parent as? View
             level++
         }
         return false
+    }
+
+    private fun markTracked(view: View) {
+        trackedBars[view] = true
+    }
+
+    private fun isTracked(view: View): Boolean {
+        return trackedBars.containsKey(view)
     }
 
     /** 清 bar 自身 + 子树 + 向上若干层祖先的背景 */
@@ -171,7 +236,14 @@ class HBottomBarBackground : BaseHook() {
     private fun clearBarBackground(view: View, depth: Int) {
         if (depth > MAX_DEPTH) return
 
-        view.background = ColorDrawable(Color.TRANSPARENT)
+        // 绝大多数节点本来就没有背景；重复 setBackground 会触发整条祖先链的无障碍/重绘通知，
+        // 40.3.0 的相关搜索子树节点很多，主线程逐帧 bind 时这一开销会直接造成掉帧。
+        val background = view.background
+        val alreadyTransparent = background == null ||
+            (background is ColorDrawable && background.color == Color.TRANSPARENT)
+        if (!alreadyTransparent) {
+            view.background = ColorDrawable(Color.TRANSPARENT)
+        }
 
         if (view !is ViewGroup) return
         view.forEachChild { child ->
@@ -187,14 +259,16 @@ class HBottomBarBackground : BaseHook() {
         while (parent is ViewGroup && level < MAX_ANCESTOR_LEVELS) {
             val height = parent.height
             if (height in 1..MAX_ANCESTOR_HEIGHT_PX) {
-                parent.background = ColorDrawable(Color.TRANSPARENT)
+                markTracked(parent)
+                val background = parent.background
+                val alreadyTransparent = background == null ||
+                    (background is ColorDrawable && background.color == Color.TRANSPARENT)
+                if (!alreadyTransparent) {
+                    parent.background = ColorDrawable(Color.TRANSPARENT)
+                }
             }
             parent = parent.parent
             level++
         }
-    }
-
-    private fun idName(view: View): String {
-        return runCatching { view.resources.getResourceEntryName(view.id) }.getOrDefault("-")
     }
 }
