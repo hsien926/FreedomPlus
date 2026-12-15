@@ -65,10 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import com.freegang.extension.findMethodInvoke
 import com.freegang.ktutils.app.KToastUtils
 import io.github.fplus.core.config.EmojiAnimateFormat
-import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.HostRestartHelper
 import io.github.fplus.core.helper.HighlightStyleBuilder
 import io.github.fplus.core.ui.ModuleTheme
 import io.github.fplus.core.ui.asDp
@@ -320,10 +319,7 @@ class FreedomSettingActivity : XplerActivity() {
                     }.onFailure {
                         model.setVersionConfig(null)
                     }
-                    // KAppUtils.restartApplication(application)
-                    DexkitBuilder.restartUtilsClazz?.findMethodInvoke<Any>(this) {
-                        parameterTypes(listOf(Context::class.java))
-                    }
+                    HostRestartHelper.restart(this)
                 },
             ) {
                 Text(

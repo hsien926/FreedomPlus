@@ -12,9 +12,9 @@ runtime-livedata = "1.3.3"
 documentfile = "1.0.1"
 okhttp3 = "4.8.0"
 ss-ktx = "0.0.1"
-mmkv = "1.3.0"
+mmkv = "1.3.17"
 sardine-android = "v0.8"
-dexkit = "2.0.2"
+dexkit = "2.0.7"
 xposed-api = "82"
 
 
