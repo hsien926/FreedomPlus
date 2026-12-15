@@ -55,7 +55,8 @@ jobs:
         run: |
           set -euo pipefail
           test ! -f keystore.properties
-          python -m unittest discover -s tools -p 'test_*.py'
+          mkdir -p ci-verification
+          python -m unittest discover -s tools -p 'test_*.py' -v 2>&1 | tee ci-verification/python-tests.txt
           chmod +x gradlew
           ./gradlew :core:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
             -PversionSuffix="${{ steps.version.outputs.suffix }}" --stacktrace \
@@ -64,11 +65,14 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p ci-verification
+          python tools/release_checks.py junit --directory core/build/test-results/testDebugUnitTest \
+            --out ci-verification/jvm-tests.json
+          shopt -s nullglob
           debug_apks=(app/build/outputs/apk/debug/*.apk)
           release_apks=(app/build/outputs/apk/release/*.apk)
           test "${#debug_apks[@]}" -eq 1
           test "${#release_apks[@]}" -eq 1
-          apksigner verify --verbose "${debug_apks[0]}"
+          apksigner verify --verbose "${debug_apks[0]}" | tee ci-verification/debug-signature.txt
           if apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
             echo '::error::CI release 应为未签名验证产物'
             exit 1
@@ -97,6 +101,7 @@ jobs:
             core/build/test-results/testDebugUnitTest/*.xml
             core/build/reports/tests/testDebugUnitTest/**
             ci-verification/*.json
+            ci-verification/*.txt
           if-no-files-found: warn
           retention-days: 14
       - name: Upload debug APK

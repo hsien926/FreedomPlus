@@ -37,3 +37,4 @@ smali/
 .codebuddy/
 .serena/
 work/
+__pycache__/

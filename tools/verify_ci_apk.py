@@ -39,6 +39,11 @@ def parse_badging(line: str) -> dict:
     return result
 
 
+def verify_tag(tag: str, expected: dict) -> None:
+    if tag != 'v' + expected['version_name']:
+        raise ValueError(f'标签 {tag!r} 与 versionName {expected["version_name"]!r} 不一致')
+
+
 def inspect(apk: Path, expected: dict, aapt: str, mapping_path: Path | None) -> dict:
     from androguard.core.dex import DEX
     from loguru import logger
@@ -95,6 +100,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description='断言 APK 包名、版本资产、入口及系统/应用高刷 DEX 回调。')
     parser.add_argument('--config', type=Path, default=Path('app/build.gradle'))
     parser.add_argument('--suffix', default='')
+    parser.add_argument('--tag', help='正式发布标签，必须严格等于 v<versionName>')
     parser.add_argument('--print-version', action='store_true')
     parser.add_argument('--apk', type=Path)
     parser.add_argument('--mapping', type=Path)
@@ -102,6 +108,8 @@ def main() -> None:
     parser.add_argument('--out', type=Path)
     args = parser.parse_args()
     expected = project_version(args.config, args.suffix)
+    if args.tag is not None:
+        verify_tag(args.tag, expected)
     if args.print_version:
         for key, value in expected.items():
             print(f'{key}={value}')
