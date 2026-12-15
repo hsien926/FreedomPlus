@@ -83,9 +83,10 @@ jobs:
           cp app/build/outputs/mapping/release/mapping.txt "release-artifacts/FreedomPlus-${VERSION}-mapping.txt"
           git archive --format=zip --prefix="FreedomPlus-${VERSION}/" \
             --output="release-artifacts/FreedomPlus-${VERSION}-source.zip" HEAD
-      - name: Verify regression evidence, actual APK metadata, legacy DEX and fixed signer
+      - name: Verify regression evidence, actual APK metadata, legacy DEX and signer
         env:
           VERSION: ${{ steps.version.outputs.version_name }}
+          OFFICIAL_REPO: ${{ github.repository == 'hsien926/FreedomPlus' }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -97,8 +98,12 @@ jobs:
           python tools/verify_ci_apk.py --apk "${debug_apks[0]}" --out ci-verification/debug.json
           python tools/verify_ci_apk.py --apk "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
             --mapping "release-artifacts/FreedomPlus-${VERSION}-mapping.txt" --out ci-verification/release.json
+          cert_args=()
+          if [ "$OFFICIAL_REPO" != "true" ]; then
+            cert_args=(--skip-cert-pinning)
+          fi
           python tools/release_checks.py signature --apk "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
-            --out ci-verification/release-signature.json
+            "${cert_args[@]}" --out ci-verification/release-signature.json
           python tools/release_checks.py checksums --files \
             "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
             "release-artifacts/FreedomPlus-${VERSION}-mapping.txt" \

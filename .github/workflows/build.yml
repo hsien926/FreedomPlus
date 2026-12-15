@@ -72,6 +72,7 @@ jobs:
       - name: Verify metadata, signatures and DEX
         env:
           SIGNED: ${{ github.event_name != 'pull_request' }}
+          OFFICIAL_REPO: ${{ github.repository == 'hsien926/FreedomPlus' }}
         run: |
           set -euo pipefail
           mkdir -p ci-verification
@@ -84,8 +85,12 @@ jobs:
           test "${#release_apks[@]}" -eq 1
           apksigner verify --verbose "${debug_apks[0]}" | tee ci-verification/debug-signature.txt
           if [ "$SIGNED" = "true" ]; then
+            cert_args=()
+            if [ "$OFFICIAL_REPO" != "true" ]; then
+              cert_args=(--skip-cert-pinning)
+            fi
             python tools/release_checks.py signature --apk "${release_apks[0]}" \
-              --out ci-verification/release-signature.json
+              "${cert_args[@]}" --out ci-verification/release-signature.json
           elif apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
             echo '::error::CI release 应为未签名验证产物'
             exit 1
@@ -105,7 +110,10 @@ jobs:
               data = json.loads(Path(f'ci-verification/{variant}.json').read_text())
               print(f"| {variant} | {data['version_name']} ({data['version_code']}) | {data['bytes']} | `{data['sha256']}` |")
           if os.environ.get('SIGNED') == 'true':
-              print('\nRelease 为正式密钥签名的开发候选（可覆盖安装正式版），不是正式发布；正式发布见 Release 工作流。')
+              if os.environ.get('OFFICIAL_REPO') == 'true':
+                  print('\nRelease 为正式密钥签名的开发候选（可覆盖安装正式版），不是正式发布；正式发布见 Release 工作流。')
+              else:
+                  print('\nRelease 为 fork 仓库密钥签名的开发候选，仅用于该 fork 自测；不是上游正式签名。')
           else:
               print('\nRelease 未签名；不自动创建 Release，不使用正式签名 Secrets。')
           PY

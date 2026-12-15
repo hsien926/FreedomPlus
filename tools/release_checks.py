@@ -46,21 +46,31 @@ def verify_junit(directory: Path, minimum_tests: int = 221) -> dict:
     return {**totals, 'minimum_tests': minimum_tests, 'reports': len(reports), 'passed': True}
 
 
-def verify_signer_output(output: str) -> str:
+def verify_signer_output(output: str, expected_digest: str | None = RELEASE_CERT_SHA256) -> str:
     signers = re.findall(r'^Signer #(\d+) certificate SHA-256 digest:\s*([0-9a-fA-F:]+)\s*$',
                          output, re.MULTILINE)
     normalized = [(number, digest.replace(':', '').lower()) for number, digest in signers]
-    if normalized != [('1', RELEASE_CERT_SHA256)]:
+    if expected_digest is None:
+        # 非官方仓库（fork）允许使用自己的签名密钥，但仍要求签名有效且只有一个签名者。
+        if len(normalized) != 1 or normalized[0][0] != '1':
+            raise ValueError('APK 必须恰好包含一个签名者')
+        digest = normalized[0][1]
+        if not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ValueError('APK 签名证书 SHA-256 摘要格式无效')
+        return digest
+    expected = expected_digest.replace(':', '').lower()
+    if normalized != [('1', expected)]:
         raise ValueError('正式 APK 的签名证书与固定维护线证书不一致，或签名者数量不为 1')
-    return RELEASE_CERT_SHA256
+    return expected
 
 
-def verify_signature(apk: Path, apksigner: str = 'apksigner') -> dict:
+def verify_signature(apk: Path, apksigner: str = 'apksigner',
+                     expected_digest: str | None = RELEASE_CERT_SHA256) -> dict:
     result = subprocess.run([apksigner, 'verify', '--verbose', '--print-certs', str(apk)],
                             capture_output=True, text=True, check=False)
     if result.returncode != 0:
         raise ValueError('正式 APK 签名有效性／完整性验证失败')
-    digest = verify_signer_output(result.stdout)
+    digest = verify_signer_output(result.stdout, expected_digest)
     return {'apk': str(apk), 'certificate_sha256': digest,
             'sha256': sha256(apk), 'bytes': apk.stat().st_size, 'passed': True}
 
@@ -142,6 +152,8 @@ def main() -> None:
     signature = commands.add_parser('signature')
     signature.add_argument('--apk', type=Path, required=True)
     signature.add_argument('--apksigner', default='apksigner')
+    signature.add_argument('--skip-cert-pinning', action='store_true',
+                           help='只校验签名有效且唯一签名者，不要求固定维护线证书（fork 自用构建）')
     signature.add_argument('--out', type=Path, required=True)
     restore = commands.add_parser('restore-signing')
     restore.add_argument('--root', type=Path, default=Path('.'))
@@ -157,7 +169,8 @@ def main() -> None:
             stream.write(content)
     else:
         result = (verify_junit(args.directory) if args.command == 'junit'
-                  else verify_signature(args.apk, args.apksigner))
+                  else verify_signature(args.apk, args.apksigner,
+                                        None if args.skip_cert_pinning else RELEASE_CERT_SHA256))
         write_json(args.out, result)
         print(json.dumps(result, ensure_ascii=False))
 
