@@ -2,7 +2,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from verify_ci_apk import parse_badging, project_version
+from verify_ci_apk import parse_badging, project_version, verify_tag
 
 
 class VersionTests(unittest.TestCase):
@@ -31,6 +31,17 @@ class VersionTests(unittest.TestCase):
         self.config.write_text(self.config.read_text() + 'versionName "1.4.0"\n', encoding='utf-8')
         with self.assertRaises(ValueError):
             project_version(self.config, '')
+
+
+class TagTests(unittest.TestCase):
+    def test_exact_release_tag(self):
+        verify_tag('v1.6.0', {'version_name': '1.6.0'})
+
+    def test_wrong_tag_and_development_suffix_are_rejected(self):
+        for tag, version in [('v1.5.0', '1.6.0'), ('1.6.0', '1.6.0'),
+                             ('v1.6.0-rc1', '1.6.0'), ('v1.6.0', '1.6.0.abcdef012345')]:
+            with self.subTest(tag=tag, version=version), self.assertRaises(ValueError):
+                verify_tag(tag, {'version_name': version})
 
 
 class BadgingTests(unittest.TestCase):

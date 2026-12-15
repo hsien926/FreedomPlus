@@ -2,18 +2,26 @@
 
 FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基于 **Xposed**，以 **Root + LSPosed** 环境为安装与适配基准。可在抖音内保存视频、图文图片和背景音乐，精简界面，调整清爽模式、沉浸式播放与手势，也可将选定媒体上传到自己的 WebDAV 服务器。
 
-[正式版下载](#下载-v150) · [1.5.0 版本更新](#150-版本更新) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
+[正式版下载](#下载-v160) · [1.6.0 版本更新](#160-版本更新) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
 
-[![正式版 1.5.0](https://img.shields.io/badge/version-1.5.0-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)
+[![维护线 1.6.0](https://img.shields.io/badge/version-1.6.0-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.0)
 [![查看 GitHub Actions 构建](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml)
 [![最低 Android 7.0](https://img.shields.io/badge/Android-7.0%2B-green)](#环境与适配)
 [![GPL-3.0 开源许可](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 本项目基于 `xiaodesetingyongzhanghao/FreedomPlus` 二次修改维护，保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](NOTICE.md)。
 
-**当前正式版本：1.5.0（版本代码 152）**
+**当前维护版本：1.6.0（版本代码 160）。正式安装包及发布状态以 [GitHub Releases](https://github.com/hsien926/FreedomPlus/releases) 为准。**
 
-## 1.5.0 版本更新
+## 1.6.0 版本更新
+
+- 保留 Legacy Xposed、Android 7 和 32 位 ARM 支持，现代 API 迁移不进入本次稳定维护线。
+- 继续使用 1.5.0 评论实况和 GIF 的原相册发布及完成检查，保留既有目录和长按行为；实况动轨补充 22050Hz AAC 支持，保留原音轨。
+- 评论语音只接受结构体中可核实的媒体身份及下载地址；不从其它播放器、最近文件或缓存时间猜测，失败不覆盖或删除已有下载。
+- 更新 MMKV 1.3.17 和 DexKit 2.0.7；64 位 ELF 满足 16 KB 加载段条件，具体设备加载结果另行记录。
+- 正式发布增加完整回归、APK／DEX、版本标签及原正式证书校验。真机结果、未测环境和最终 APK 以本轮执行报告为准。
+
+## 1.5.0 历史版本更新
 
 ### ① 修复：抖音评论区大图保存
 
@@ -32,21 +40,21 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 >
 > **兼容性说明：** 目前仅确认在小米澎湃 OS 4 测试环境下通过。其他品牌手机、其他机型及其他手机系统版本尚未逐一验证，请自行测试。
 
-## 下载 v1.5.0
+## 下载 v1.6.0
 
 安装请选本维护线的正式 APK，不要用主线源码或 GitHub Actions 的构建产物代替。
 
 | 文件 | 用途 |
 |---|---|
-| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/FreedomPlus-1.5.0-release.apk) | 手机安装，沿用本维护线正式签名 |
-| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/FreedomPlus-1.5.0-source.zip) | 对应 `v1.5.0` 标签，不含密钥、口令或本地环境配置 |
-| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/SHA256SUMS.txt) | 核对 APK、源码及配套文件 |
+| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/FreedomPlus-1.6.0-release.apk) | 手机安装，沿用本维护线正式签名 |
+| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/FreedomPlus-1.6.0-source.zip) | 对应 `v1.6.0` 标签，不含密钥、口令或本地环境配置 |
+| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/SHA256SUMS.txt) | 核对 APK、源码及配套文件 |
 
-[1.5.0 正式发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)另附源码补丁与 APK 对应的 R8 映射。包名为 `io.github.fplus`，包内版本标识为 `1.5.0-152`。另见[更新日志](CHANGELOG.md)、[文件与签名校验](#校验与反馈)和 [1.4.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
+[1.6.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.0)提供 APK 对应的 R8 映射。包名为 `io.github.fplus`，包内版本标识为 `1.6.0-160`。另见[更新日志](CHANGELOG.md)、[文件与签名校验](#校验与反馈)、[1.5.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)和 [1.4.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
 
 ## 功能总览
 
-以下以正式版 1.5.0 为准，不把继承功能算作本版新增。部分入口随抖音版本变化，安装前可先看[环境与适配](#环境与适配)。
+以下列出当前维护线功能，不把继承功能算作本版新增。部分入口随抖音版本变化，安装前可先看[环境与适配](#环境与适配)。
 
 ### 抖音视频下载、图文图片与背景音乐保存
 
@@ -102,7 +110,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 |---|---|
 | 安装基准 | Root + LSPosed、64 位主抖音 `com.ss.android.ugc.aweme`；其他 Xposed 环境或 32 位抖音不作完整保证 |
 | 最低 Android 版本 | Android 7.0 / API 24；这是模块安装下限，不是全功能测试结论 |
-| 1.5.0 评论媒体保存 | 仅确认在小米澎湃 OS 4 测试环境通过三项功能，详见[1.5.0 版本更新](#150-版本更新) |
+| 1.5.0 评论媒体保存（历史记录） | 仅确认在小米澎湃 OS 4 测试环境通过三项功能，详见[1.5.0 历史版本更新](#150-历史版本更新) |
 | 1.4.0 评论长按修复 | 抖音 40.6.0（400601），真机验证范围见[历史记录](#140-修复了什么) |
 | 历史验证记录 | 31.7.1（310702）、31.7.2（310703）、38.6.0（380600）为预装包记录，不等同商店正式版验证 |
 | 包内适配列表 | 收录 28.x、29.x、30.0.0–30.3.0 中列出的版本及 40.6.0，并非连续全区间支持 |
@@ -149,7 +157,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 
 ### 更新日志里的 1.5.1 是可下载的正式版吗？
 
-不是。**本页正式安装包来自 `v1.5.0` 标签（版本代码 152）**。默认分支曾标作 `1.5.1 / 151` 的全屏沉浸控制、底部导航、误触复确认与过滤调整属于主线开发内容，未纳入本次正式 APK。正式安装包以 [GitHub 发布页](https://github.com/hsien926/FreedomPlus/releases)为准。
+不是。**1.6.0 正式安装包对应 `v1.6.0` 标签（版本代码 160）**。默认分支可能继续包含尚未发布的改动；此前主线曾标作 `1.5.1 / 151`，不能据此判断当前正式包版本。正式安装包及验证记录以 [GitHub 发布页](https://github.com/hsien926/FreedomPlus/releases)为准。
 
 ## 1.4.0 修复了什么
 
@@ -179,7 +187,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 正式版源码使用 **JDK 17、Android SDK 34、Gradle Wrapper 8.9**。`ktutils` 和 `xpler` 是仓库内的普通目录，不需要初始化 Git 子模块。
 
 ```bash
-git clone --branch v1.5.0 --depth 1 https://github.com/hsien926/FreedomPlus.git
+git clone --branch v1.6.0 --depth 1 https://github.com/hsien926/FreedomPlus.git
 cd FreedomPlus
 ./gradlew :core:testDebugUnitTest :app:assembleDebug
 ```
@@ -190,13 +198,13 @@ Windows 在项目根目录执行：
 .\gradlew.bat :core:testDebugUnitTest :app:assembleDebug
 ```
 
-CI 运行测试、编译 Debug 和未签名 Release，不使用正式密钥或自动发布 APK。自行构建正式包需单独提供签名配置；仓库和源码 ZIP 不含签名密钥、口令或本地 SDK 配置。自行签名的构建包不能覆盖本维护线的正式包。见[构建指南](<docs/构建.md>)与[发布检查清单](<docs/发布检查清单.md>)。
+普通 Build CI 运行测试、编译 Debug 和未签名 Release，不使用正式密钥。Release CI 使用四项签名 Secrets 生成同证书候选，完成真实 APK／DEX／证书校验；维护者对同一候选覆盖安装复测后，才原样晋升为公开 Release。两条 CI 都不写入或覆盖公开 Release。自行构建正式包需单独提供签名配置；仓库和源码 ZIP 不含签名密钥、口令或本地 SDK 配置。自行签名的构建包不能覆盖本维护线的正式包。见[构建指南](<docs/构建.md>)与[发布检查清单](<docs/发布检查清单.md>)。
 
 ## 校验与反馈
 
 | 对象 | SHA-256 |
 |---|---|
-| [1.5.0 正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/FreedomPlus-1.5.0-release.apk) | 见本次发布的 [SHA256SUMS.txt](https://github.com/hsien926/FreedomPlus/releases/download/v1.5.0/SHA256SUMS.txt) |
+| [1.6.0 正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/FreedomPlus-1.6.0-release.apk) | 见本次发布的 [SHA256SUMS.txt](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/SHA256SUMS.txt) |
 | 1.4.0 正式 APK（历史） | `f653cc0ec6ce1f65ee2202542b9604a263c7e0ef56736e1ff44864178e36ae1f` |
 | 本维护线的正式签名证书 | `d95f4b5986005e90e98a074ac4c918ccd63af338202bbfd81d8e0607b67d8874` |
 

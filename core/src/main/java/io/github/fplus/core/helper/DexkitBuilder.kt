@@ -499,6 +499,8 @@ object DexkitBuilder {
                 matcher {
                     methods {
                         add {
+                            modifiers = Modifier.STATIC
+                            returnType = "void"
                             paramTypes = listOf("android.content.Context")
                             usingNumbers = listOf(0x10008000)
                         }

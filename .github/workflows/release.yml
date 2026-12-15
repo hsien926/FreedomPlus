@@ -1,0 +1,128 @@
+# YAML · release.yml · GitHub Actions / JDK 17 / Android SDK 34 · 完整验证后的同证书正式产物
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  COMPILE_SDK: '34'
+  BUILD_TOOLS: '34.0.0'
+
+jobs:
+  release:
+    name: Test and verify signed release candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - name: Install Android tools
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" > /dev/null
+          echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install APK verifier
+        run: python -m pip install --disable-pip-version-check androguard==4.1.4
+      - name: Read version and check tag
+        id: version
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            args=(--tag "$GITHUB_REF_NAME")
+          fi
+          python tools/verify_ci_apk.py --print-version "${args[@]}" >> "$GITHUB_OUTPUT"
+      - name: Run Python regression tests
+        run: |
+          set -euo pipefail
+          test ! -f keystore.properties
+          mkdir -p ci-verification
+          python -m unittest discover -s tools -p 'test_*.py' -v 2>&1 | tee ci-verification/python-tests.txt
+      - name: Restore release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: python tools/release_checks.py restore-signing
+      - name: Run core JVM regression and assemble debug / R8 release
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew :core:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
+            --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
+      - name: Prepare exact release assets
+        env:
+          VERSION: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          release_apks=(app/build/outputs/apk/release/*.apk)
+          test "${#release_apks[@]}" -eq 1
+          mkdir -p release-artifacts
+          cp "${release_apks[0]}" "release-artifacts/FreedomPlus-${VERSION}-release.apk"
+          cp app/build/outputs/mapping/release/mapping.txt "release-artifacts/FreedomPlus-${VERSION}-mapping.txt"
+          git archive --format=zip --prefix="FreedomPlus-${VERSION}/" \
+            --output="release-artifacts/FreedomPlus-${VERSION}-source.zip" HEAD
+      - name: Verify regression evidence, actual APK metadata, legacy DEX and fixed signer
+        env:
+          VERSION: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debug_apks=(app/build/outputs/apk/debug/*.apk)
+          test "${#debug_apks[@]}" -eq 1
+          python tools/release_checks.py junit --directory core/build/test-results/testDebugUnitTest \
+            --out ci-verification/jvm-tests.json
+          apksigner verify --verbose "${debug_apks[0]}" | tee ci-verification/debug-signature.txt
+          python tools/verify_ci_apk.py --apk "${debug_apks[0]}" --out ci-verification/debug.json
+          python tools/verify_ci_apk.py --apk "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
+            --mapping "release-artifacts/FreedomPlus-${VERSION}-mapping.txt" --out ci-verification/release.json
+          python tools/release_checks.py signature --apk "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
+            --out ci-verification/release-signature.json
+          python tools/release_checks.py checksums --files \
+            "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
+            "release-artifacts/FreedomPlus-${VERSION}-mapping.txt" \
+            "release-artifacts/FreedomPlus-${VERSION}-source.zip" --out release-artifacts/SHA256SUMS.txt
+          cat release-artifacts/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove runner signing files
+        if: always()
+        run: rm -f -- .ci-release.jks keystore.properties
+      - name: Upload test and signature evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedomplus-release-tests-${{ github.sha }}
+          path: |
+            core/build/test-results/testDebugUnitTest/*.xml
+            core/build/reports/tests/testDebugUnitTest/**
+            ci-verification/*.json
+            ci-verification/*.txt
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload verified release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedomplus-release-${{ steps.version.outputs.version_name }}-${{ github.sha }}
+          path: release-artifacts/*
+          if-no-files-found: error
+          retention-days: 30
