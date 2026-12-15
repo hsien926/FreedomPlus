@@ -144,15 +144,30 @@ internal object CommentMotionSaveLogic {
                 if (failure == null) {
                     checkpoint()
                     if (total > max_bytes || read > max_bytes) throw IOException("实况资源超出处理上限")
+                } else {
+                    KLogCat.tagI(TAG, "资源下载失败；阶段=$stem，候选=$index，类型=${failure.javaClass.simpleName}")
                 }
             }
             checkpoint()
-            if (file == null) continue
+            if (file == null) {
+                KLogCat.tagI(TAG, "资源下载未完成；阶段=$stem，候选=$index")
+                continue
+            }
             val valid = try {
-                file.length() in 1L..max_bytes && accept(file)
+                val length = file.length()
+                if (length !in 1L..max_bytes) {
+                    KLogCat.tagI(TAG, "资源长度拒绝；阶段=$stem，候选=$index，字节=$length，上限=$max_bytes")
+                    false
+                } else accept(file)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                val reason = error.message?.takeIf { it in setOf(
+                    "不支持的实况视频编码", "实况视频时长或尺寸无效", "实况音轨不符合 AAC 单轨格式",
+                    "实况 AAC 参数不兼容", "原动轨已有需要配套时间戳的实况元数据", "不支持的第二视频轨",
+                    "MP4 没有可解析的视频轨", "实况媒体轨没有可用样本",
+                ) } ?: "系统媒体解析或字段不可用"
+                KLogCat.tagI(TAG, "资源校验拒绝；阶段=$stem，候选=$index，类型=${error.javaClass.simpleName}，原因=$reason")
                 false
             }
             if (valid) return file
@@ -211,6 +226,7 @@ internal object CommentMotionSaveLogic {
             for (index in 0 until extractor.trackCount) {
                 val track = extractor.getTrackFormat(index)
                 val mime = track.getString(MediaFormat.KEY_MIME).orEmpty()
+                KLogCat.tagI(TAG, "动轨轨道=$index，MIME=$mime，宽字段=${track.containsKey(MediaFormat.KEY_WIDTH)}，高字段=${track.containsKey(MediaFormat.KEY_HEIGHT)}，时长字段=${track.containsKey(MediaFormat.KEY_DURATION)}")
                 if (mime.startsWith("video/") && video == null) {
                     if (mime !in video_mimes) throw IOException("不支持的实况视频编码")
                     video = VideoInfo(mime, track.getInteger(MediaFormat.KEY_WIDTH), track.getInteger(MediaFormat.KEY_HEIGHT),
@@ -220,7 +236,8 @@ internal object CommentMotionSaveLogic {
                     if (audio || mime != "audio/mp4a-latm") throw IOException("实况音轨不符合 AAC 单轨格式")
                     val channels = track.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                     val rate = track.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                    if (channels !in 1..2 || rate !in setOf(44100, 48000, 96000)) throw IOException("实况 AAC 参数不兼容")
+                    KLogCat.tagI(TAG, "动轨 AAC 参数；声道=$channels，采样率=$rate")
+                    if (channels !in 1..2 || rate !in setOf(22050, 44100, 48000, 96000)) throw IOException("实况 AAC 参数不兼容")
                     audio = true
                     require_sample(extractor, index)
                 } else if (mime == "application/motionphoto-image-meta") {
