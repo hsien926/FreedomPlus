@@ -1,13 +1,15 @@
 # 当前版本变更
 
-## 1.6.0 / 160（正式发布验收中）
+## 1.6.0 / 160
 
 - 保留正式 1.5.0 的 Legacy Xposed 入口、Android 7 下限、armeabi-v7a，以及评论大图、实况照片、HEIF 转 GIF 的 MediaStore／媒体扫描发布逻辑。
 - 选择性移植评论语音保存：只接受绑定结构体中可核实的媒体 vid 与自带 VOD 地址；缺少证据时保留原生行为，不采用其它播放器、时间窗口或最近缓存猜测。
 - 语音下载使用独占临时目录、唯一命名和不覆盖发布，失败清理仅限本任务创建的文件。
 - 更新 MMKV 至 1.3.17、DexKit 至 2.0.7，保留 32 位 ARM；原生库按当前进程 ABI 选择，提取后检查大小及 CRC，原子替换旧版本文件。
 - 修复 41.3.0 上两个重启类同时命中后失效的问题：按真实字节码限定唯一静态入口，升级类缓存版本；从模块桌面冷开设置时先准备宿主主页面，限时监听均在成功、失败或超时后注销。
+- 根据真实雪景样例补充实况动轨的 22050Hz AAC 兼容，保留原音轨；新增脱敏下载／媒体校验阶段诊断，其余格式、长度、完整性和静态降级规则保留。
 - 正式发布执行 Python、JVM、Debug、R8、实际 APK／DEX、版本标签和固定正式证书闸门，留存测试、mapping、源码和 SHA-256。
+- Release CI 只生成签名候选，维护者对同一 CI 实物覆盖安装复测后原样晋升为公开资产；标签再次触发构建不会覆盖已验收发布物。
 - 不接收 PR #6 的现代 API 整体迁移、无身份缓存猜测及全窗口语音扫描，也不接收 PR #9 缺乏根因证明的 AIGC 异常吞除。
 - 设备测试、正式 APK 哈希和支持范围以本次执行报告为准；未运行的环境不标作通过。
 
@@ -45,4 +47,4 @@
 - 199 项 JVM、8 项 Python 回归通过；修订逻辑已有 15 次首条评论真机复制与设置入口对照。重命名包的 DEX 与该验证包完全一致，本轮未再次部署手机。
 - 工作区只保留当前修订所需源码、工具、配置、交付物和精简证据；历史版本及一次性诊断材料清理。
 
-上游来源、版权与依赖许可见 [NOTICE](NOTICE.md)。正式源码与安装包分别见 [v1.5.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.5.0)与 [1.5.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)；旧版保留 [v1.4.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.4.0)与 [1.4.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
+上游来源、版权与依赖许可见 [NOTICE](NOTICE.md)。当前维护线源码与安装包分别见 [v1.6.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.6.0)与 [1.6.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.0)，发布状态以 GitHub Releases 为准；旧版保留 [1.5.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)、[v1.4.0 标签](https://github.com/hsien926/FreedomPlus/tree/v1.4.0)与 [1.4.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
