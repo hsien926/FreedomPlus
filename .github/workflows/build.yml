@@ -1,4 +1,4 @@
-# YAML · build.yml · GitHub Actions / JDK 17 / Android SDK 34 · 只读测试与编译
+# YAML · build.yml · GitHub Actions / JDK 17 / Android SDK 34 · 测试、编译与开发候选签名
 name: Build
 
 on:
@@ -21,7 +21,7 @@ env:
 
 jobs:
   build:
-    name: Test and verify debug / unsigned release
+    name: Test, assemble and sign (dev candidate)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -51,10 +51,18 @@ jobs:
           suffix="${GITHUB_SHA:0:12}"
           echo "suffix=${suffix}" >> "$GITHUB_OUTPUT"
           python tools/verify_ci_apk.py --print-version --suffix "${suffix}" >> "$GITHUB_OUTPUT"
+      - name: Restore release keystore
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+        run: python tools/release_checks.py restore-signing
       - name: Run regression tests and assemble
         run: |
           set -euo pipefail
-          test ! -f keystore.properties
+          if [ "${{ github.event_name }}" = "pull_request" ]; then test ! -f keystore.properties; fi
           mkdir -p ci-verification
           python -m unittest discover -s tools -p 'test_*.py' -v 2>&1 | tee ci-verification/python-tests.txt
           chmod +x gradlew
@@ -62,6 +70,8 @@ jobs:
             -PversionSuffix="${{ steps.version.outputs.suffix }}" --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
       - name: Verify metadata, signatures and DEX
+        env:
+          SIGNED: ${{ github.event_name != 'pull_request' }}
         run: |
           set -euo pipefail
           mkdir -p ci-verification
@@ -73,7 +83,10 @@ jobs:
           test "${#debug_apks[@]}" -eq 1
           test "${#release_apks[@]}" -eq 1
           apksigner verify --verbose "${debug_apks[0]}" | tee ci-verification/debug-signature.txt
-          if apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
+          if [ "$SIGNED" = "true" ]; then
+            python tools/release_checks.py signature --apk "${release_apks[0]}" \
+              --out ci-verification/release-signature.json
+          elif apksigner verify "${release_apks[0]}" > /dev/null 2>&1; then
             echo '::error::CI release 应为未签名验证产物'
             exit 1
           fi
@@ -84,14 +97,21 @@ jobs:
             --out ci-verification/release.json
           python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
+          import os
           from pathlib import Path
           print('## 验证产物（不是正式发布）\n')
           print('| 变体 | 版本 | 字节 | SHA-256 |\n|---|---|---:|---|')
           for variant in ('debug', 'release'):
               data = json.loads(Path(f'ci-verification/{variant}.json').read_text())
               print(f"| {variant} | {data['version_name']} ({data['version_code']}) | {data['bytes']} | `{data['sha256']}` |")
-          print('\nRelease 未签名；不自动创建 Release，不使用正式签名 Secrets。')
+          if os.environ.get('SIGNED') == 'true':
+              print('\nRelease 为正式密钥签名的开发候选（可覆盖安装正式版），不是正式发布；正式发布见 Release 工作流。')
+          else:
+              print('\nRelease 未签名；不自动创建 Release，不使用正式签名 Secrets。')
           PY
+      - name: Remove runner signing files
+        if: always()
+        run: rm -f -- .ci-release.jks keystore.properties
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -111,7 +131,18 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Upload signed release candidate APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedomplus-release-candidate-${{ github.sha }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload unsigned release APK
+        if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: freedomplus-release-unsigned-${{ github.sha }}
