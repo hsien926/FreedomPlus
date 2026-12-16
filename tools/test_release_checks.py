@@ -89,6 +89,18 @@ class SignatureTests(TemporaryDirectoryTests):
         digest = ':'.join(RELEASE_CERT_SHA256[index:index + 2].upper() for index in range(0, 64, 2))
         self.assertEqual(verify_signer_output(self.signer(digest)), RELEASE_CERT_SHA256)
 
+    def test_unpinned_fork_signer_accepts_any_single_valid_certificate(self):
+        fork_digest = 'ab' * 32
+        formatted = ':'.join(fork_digest[index:index + 2].upper() for index in range(0, 64, 2))
+        self.assertEqual(verify_signer_output(self.signer(fork_digest), None), fork_digest)
+        self.assertEqual(verify_signer_output(self.signer(formatted), None), fork_digest)
+
+    def test_unpinned_fork_signer_still_rejects_missing_multiple_and_invalid_digests(self):
+        for output in ('', self.signer(number=2), self.signer() + self.signer(number=2),
+                       self.signer('0' * 63), self.signer('z' * 64)):
+            with self.subTest(output=output), self.assertRaises(ValueError):
+                verify_signer_output(output, None)
+
     @patch('release_checks.subprocess.run')
     def test_signature_failure_cannot_pass_with_matching_certificate_text(self, run):
         run.return_value = subprocess.CompletedProcess([], 1, self.signer(), 'invalid signature')
@@ -103,6 +115,15 @@ class SignatureTests(TemporaryDirectoryTests):
         result = verify_signature(apk)
         self.assertEqual(result['sha256'], hashlib.sha256(apk.read_bytes()).hexdigest())
         self.assertIn('--print-certs', run.call_args.args[0])
+
+    @patch('release_checks.subprocess.run')
+    def test_unpinned_signature_records_fork_certificate_digest(self, run):
+        apk = self.root / 'release.apk'
+        apk.write_bytes(b'release-candidate')
+        fork_digest = 'cd' * 32
+        run.return_value = subprocess.CompletedProcess([], 0, self.signer(fork_digest), '')
+        result = verify_signature(apk, expected_digest=None)
+        self.assertEqual(result['certificate_sha256'], fork_digest)
 
 
 class SigningConfigurationTests(TemporaryDirectoryTests):
