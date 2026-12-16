@@ -9,14 +9,13 @@ import com.freegang.extension.forEachChild
 import com.ss.android.ugc.aweme.kiwi.model.QModel
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
+import io.github.fplus.core.helper.BottomBarBackgroundScope
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.hookClass
 import io.github.xpler.core.lparam
 import java.lang.reflect.Method
-import java.util.Collections
-import java.util.WeakHashMap
 
 /**
  * 底 bar（相关搜索 / 上升热点等）背景透明。
@@ -55,9 +54,8 @@ class HBottomBarBackground : BaseHook() {
 
     private val config get() = ConfigV1.get()
 
-    /** presenter 传进来的 bar 根视图（弱引用，避免持有已销毁页面） */
-    private val trackedBars: MutableMap<View, Boolean> =
-        Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    /** 底栏子树与祖先背景分别登记，均只保留弱引用。 */
+    private val background_scope = BottomBarBackgroundScope<View>()
 
     override fun setTargetClass(): Class<*> {
         return findClass(PRESENTER)
@@ -133,7 +131,7 @@ class HBottomBarBackground : BaseHook() {
     }
 
     private fun handleBarView(barView: View) {
-        markTracked(barView)
+        background_scope.track_bar(barView)
 
         // 「视频控件」透明度：底 bar（相关搜索 / 上升热点）也算视频控件，
         // 否则左下角简介已半透明、只有这一行还是纯白。
@@ -148,7 +146,7 @@ class HBottomBarBackground : BaseHook() {
         RETRY_DELAYS.forEach { delayMs ->
             barView.postDelayed({
                 runCatching {
-                    markTracked(barView)
+                    background_scope.track_bar(barView)
                     applyTranslucency(barView)
                     if (config.isImmersive && !config.isRelatedSearchOpaque) {
                         applyTransparent(barView)
@@ -209,22 +207,7 @@ class HBottomBarBackground : BaseHook() {
         if (view.height !in 60..220) return false
         if (view.width < view.resources.displayMetrics.widthPixels * 0.8f) return false
 
-        var node: View? = view
-        var level = 0
-        while (node != null && level < 12) {
-            if (isTracked(node)) return true
-            node = node.parent as? View
-            level++
-        }
-        return false
-    }
-
-    private fun markTracked(view: View) {
-        trackedBars[view] = true
-    }
-
-    private fun isTracked(view: View): Boolean {
-        return trackedBars.containsKey(view)
+        return background_scope.contains(view) { it.parent as? View }
     }
 
     /** 清 bar 自身 + 子树 + 向上若干层祖先的背景 */
@@ -258,8 +241,9 @@ class HBottomBarBackground : BaseHook() {
 
         while (parent is ViewGroup && level < MAX_ANCESTOR_LEVELS) {
             val height = parent.height
+            if (height > MAX_ANCESTOR_HEIGHT_PX) break
             if (height in 1..MAX_ANCESTOR_HEIGHT_PX) {
-                markTracked(parent)
+                background_scope.track_ancestor(parent)
                 val background = parent.background
                 val alreadyTransparent = background == null ||
                     (background is ColorDrawable && background.color == Color.TRANSPARENT)

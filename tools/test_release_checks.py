@@ -1,13 +1,16 @@
 # Python · test_release_checks.py · unittest / Python 3 · 发布闸门负例与密钥配置回归
 import base64
 import hashlib
+import json
 import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
+import release_checks
 from release_checks import (RELEASE_CERT_SHA256, SIGNING_SECRETS, checksums,
                             property_value, restore_signing, verify_junit,
                             verify_signature, verify_signer_output)
@@ -101,6 +104,31 @@ class SignatureTests(TemporaryDirectoryTests):
             with self.subTest(output=output), self.assertRaises(ValueError):
                 verify_signer_output(output, None)
 
+    def test_malformed_extra_signer_is_not_silently_discarded(self):
+        for expected in (RELEASE_CERT_SHA256, None):
+            for digest in ('z' * 64, '', 'invalid-digest'):
+                with self.subTest(expected=expected, digest=digest), self.assertRaises(ValueError):
+                    verify_signer_output(self.signer() + self.signer(digest, number=2), expected)
+
+    def test_digest_cannot_consume_a_subsequent_line(self):
+        output = 'Signer #1 certificate SHA-256 digest:\n' + RELEASE_CERT_SHA256 + '\n'
+        for expected in (RELEASE_CERT_SHA256, None):
+            with self.subTest(expected=expected), self.assertRaises(ValueError):
+                verify_signer_output(output, expected)
+
+    def test_declared_signer_count_must_agree_with_single_signer(self):
+        for count in ('0', '2', 'invalid'):
+            output = f'Number of signers: {count}\n' + self.signer()
+            for expected in (RELEASE_CERT_SHA256, None):
+                with self.subTest(count=count, expected=expected), self.assertRaises(ValueError):
+                    verify_signer_output(output, expected)
+
+    def test_only_complete_hex_or_colon_separated_digest_is_accepted(self):
+        for digest in (':' + RELEASE_CERT_SHA256, RELEASE_CERT_SHA256 + ':',
+                       RELEASE_CERT_SHA256[:4] + ':' + RELEASE_CERT_SHA256[4:]):
+            with self.subTest(digest=digest), self.assertRaises(ValueError):
+                verify_signer_output(self.signer(digest), None)
+
     @patch('release_checks.subprocess.run')
     def test_signature_failure_cannot_pass_with_matching_certificate_text(self, run):
         run.return_value = subprocess.CompletedProcess([], 1, self.signer(), 'invalid signature')
@@ -124,6 +152,26 @@ class SignatureTests(TemporaryDirectoryTests):
         run.return_value = subprocess.CompletedProcess([], 0, self.signer(fork_digest), '')
         result = verify_signature(apk, expected_digest=None)
         self.assertEqual(result['certificate_sha256'], fork_digest)
+
+    @patch('release_checks.subprocess.run')
+    def test_fork_signature_failure_remains_fatal(self, run):
+        run.return_value = subprocess.CompletedProcess([], 1, self.signer('ab' * 32), 'invalid signature')
+        with self.assertRaisesRegex(ValueError, '完整性'):
+            verify_signature(self.root / 'broken-fork.apk', expected_digest=None)
+
+    @patch('release_checks.verify_signature')
+    def test_signature_cli_pins_by_default_and_only_unpins_explicitly(self, verify):
+        verify.return_value = {'passed': True}
+        apk = self.root / 'candidate.apk'
+        for unpinned in (False, True):
+            out = self.root / f'signature-{unpinned}.json'
+            arguments = ['release_checks.py', 'signature', '--apk', str(apk), '--out', str(out)]
+            if unpinned:
+                arguments.append('--skip-cert-pinning')
+            with self.subTest(unpinned=unpinned), patch.object(sys, 'argv', arguments), patch('builtins.print'):
+                release_checks.main()
+                verify.assert_called_with(apk, 'apksigner', None if unpinned else RELEASE_CERT_SHA256)
+                self.assertTrue(json.loads(out.read_text())['passed'])
 
 
 class SigningConfigurationTests(TemporaryDirectoryTests):

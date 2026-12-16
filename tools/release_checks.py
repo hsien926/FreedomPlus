@@ -47,21 +47,23 @@ def verify_junit(directory: Path, minimum_tests: int = 221) -> dict:
 
 
 def verify_signer_output(output: str, expected_digest: str | None = RELEASE_CERT_SHA256) -> str:
-    signers = re.findall(r'^Signer #(\d+) certificate SHA-256 digest:\s*([0-9a-fA-F:]+)\s*$',
-                         output, re.MULTILINE)
-    normalized = [(number, digest.replace(':', '').lower()) for number, digest in signers]
-    if expected_digest is None:
-        # 非官方仓库（fork）允许使用自己的签名密钥，但仍要求签名有效且只有一个签名者。
-        if len(normalized) != 1 or normalized[0][0] != '1':
-            raise ValueError('APK 必须恰好包含一个签名者')
-        digest = normalized[0][1]
-        if not re.fullmatch(r'[0-9a-f]{64}', digest):
-            raise ValueError('APK 签名证书 SHA-256 摘要格式无效')
-        return digest
-    expected = expected_digest.replace(':', '').lower()
-    if normalized != [('1', expected)]:
+    lines = output.splitlines()
+    counts = [line.partition(':')[2].strip() for line in lines if line.startswith('Number of signers:')]
+    # 先计数再检查摘要，避免格式错误的第二签名者被正则过滤后误判为单签名者。
+    signers = [line for line in lines
+               if line.startswith('Signer #') and ' certificate SHA-256 digest:' in line]
+    if len(signers) != 1 or (counts and counts != ['1']):
+        raise ValueError('APK 必须恰好包含一个签名者')
+    signer = re.fullmatch(r'Signer #1 certificate SHA-256 digest:[ \t]*([^\r\n]*?)[ \t]*', signers[0])
+    if signer is None:
+        raise ValueError('APK 必须恰好包含一个签名者，编号为 1')
+    raw_digest = signer.group(1)
+    if not re.fullmatch(r'(?:[0-9a-fA-F]{64}|(?:[0-9a-fA-F]{2}:){31}[0-9a-fA-F]{2})', raw_digest):
+        raise ValueError('APK 签名证书 SHA-256 摘要格式无效')
+    digest = raw_digest.replace(':', '').lower()
+    if expected_digest is not None and digest != expected_digest.replace(':', '').lower():
         raise ValueError('正式 APK 的签名证书与固定维护线证书不一致，或签名者数量不为 1')
-    return expected
+    return digest
 
 
 def verify_signature(apk: Path, apksigner: str = 'apksigner',
