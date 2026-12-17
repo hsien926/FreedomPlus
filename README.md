@@ -2,16 +2,30 @@
 
 FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基于 **Xposed**，以 **Root + LSPosed** 环境为安装与适配基准。可在抖音内保存视频、图文图片和背景音乐，精简界面，调整清爽模式、沉浸式播放与手势，也可将选定媒体上传到自己的 WebDAV 服务器。
 
-[正式版下载](#下载-v160) · [1.6.0 版本更新](#160-版本更新) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
+[正式版下载](#下载-v161) · [1.6.1 修复说明](#161-修复说明) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
 
-[![维护线 1.6.0](https://img.shields.io/badge/version-1.6.0-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.0)
+[![维护线 1.6.1](https://img.shields.io/badge/version-1.6.1-blue)](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.1)
 [![查看 GitHub Actions 构建](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml)
 [![最低 Android 7.0](https://img.shields.io/badge/Android-7.0%2B-green)](#环境与适配)
 [![GPL-3.0 开源许可](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 
 本项目基于 `xiaodesetingyongzhanghao/FreedomPlus` 二次修改维护，保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](NOTICE.md)。
 
-**当前维护版本：1.6.0（版本代码 160）。正式安装包及发布状态以 [GitHub Releases](https://github.com/hsien926/FreedomPlus/releases) 为准。**
+**当前正式版本：1.6.1（版本代码 161）。** [正式 APK 与配套源码](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.1)沿用本维护线签名，可覆盖更新旧正式版。发布 APK 与下列真机验收使用同一文件。
+
+## 1.6.1 修复说明
+
+- **修复长按表情保存慢、偶尔需要重试。** 将 GIF 调色板计算改为等价原生实现；HEIF 与 WebP 分别排队，下载和相册发布独立执行，较长动画不再挡住短 WebP。保留原分辨率、完整帧序列、播放时间及透明规则。
+- **修复动态 WebP 在相册中只显示静态图。** 保留完整动态源候选，按 WebP 帧偏移、混合和处置规则转换为多帧 GIF，保留时序与循环。
+- **修复已提示成功但相册迟迟不出现。** 完整写入并同步文件、校验长度与媒体索引后再提示成功；重复请求去重，下载失败释放任务并清理本次临时文件。
+
+| 本次同包现场样本 | 保存总耗时 |
+|---|---:|
+| 黄色动画，58／107／31 帧 | 1.86／3.08／0.80 秒 |
+| 原问题 4 帧 WebP 转 GIF | 0.22 秒 |
+| 静态表情 | 0.25 秒 |
+
+以上为小米 M2102K1C、Android 17、抖音 41.3.0 的单次现场测量。四份 GIF 共 200 帧完整解码，三份同源输出与原 Java 结果逐字节一致；核心 Debug／Release 各 280 项、发布工具 37 项回归通过。完整证据和未测环境见 [1.6.1 发布说明](docs/发布说明-v1.6.1.md)。PR #9 的 AIGC 补丁本次未合入，不将其计入修复内容。
 
 ## 1.6.0 版本更新
 
@@ -40,17 +54,17 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 >
 > **兼容性说明：** 目前仅确认在小米澎湃 OS 4 测试环境下通过。其他品牌手机、其他机型及其他手机系统版本尚未逐一验证，请自行测试。
 
-## 下载 v1.6.0
+## 下载 v1.6.1
 
 安装请选本维护线的正式 APK，不要用主线源码或 GitHub Actions 的构建产物代替。
 
 | 文件 | 用途 |
 |---|---|
-| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/FreedomPlus-1.6.0-release.apk) | 手机安装，沿用本维护线正式签名 |
-| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/FreedomPlus-1.6.0-source.zip) | 对应 `v1.6.0` 标签，不含密钥、口令或本地环境配置 |
-| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/SHA256SUMS.txt) | 核对 APK、源码及配套文件 |
+| [正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.1/FreedomPlus-1.6.1-release.apk) | 手机安装，沿用本维护线正式签名 |
+| [完整源码 ZIP](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.1/FreedomPlus-1.6.1-source.zip) | 对应 `v1.6.1` 标签，不含密钥、口令或本地环境配置 |
+| [SHA-256 校验文件](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.1/SHA256SUMS.txt) | 核对 APK、源码及配套文件 |
 
-[1.6.0 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.0)提供 APK 对应的 R8 映射。包名为 `io.github.fplus`，包内版本标识为 `1.6.0-160`。另见[更新日志](CHANGELOG.md)、[文件与签名校验](#校验与反馈)、[1.5.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)和 [1.4.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
+[1.6.1 发布页](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.1)提供 APK 对应的 R8 映射及验证报告。包名为 `io.github.fplus`，包内版本标识为 `1.6.1-161`。另见[更新日志](CHANGELOG.md)、[文件与签名校验](#校验与反馈)、[1.6.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.0)、[1.5.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.5.0)和 [1.4.0 历史发布](https://github.com/hsien926/FreedomPlus/releases/tag/v1.4.0)。
 
 ## 功能总览
 
@@ -157,7 +171,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 
 ### 更新日志里的 1.5.1 是可下载的正式版吗？
 
-不是。**1.6.0 正式安装包对应 `v1.6.0` 标签（版本代码 160）**。默认分支可能继续包含尚未发布的改动；此前主线曾标作 `1.5.1 / 151`，不能据此判断当前正式包版本。正式安装包及验证记录以 [GitHub 发布页](https://github.com/hsien926/FreedomPlus/releases)为准。
+不是。**1.6.1 正式安装包对应 `v1.6.1` 标签（版本代码 161）**。默认分支可能继续包含尚未发布的改动；此前主线曾标作 `1.5.1 / 151`，不能据此判断当前正式包版本。正式安装包及验证记录以 [GitHub 发布页](https://github.com/hsien926/FreedomPlus/releases)为准。
 
 ## 1.4.0 修复了什么
 
@@ -184,27 +198,27 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 
 ## 从源码构建
 
-正式版源码使用 **JDK 17、Android SDK 34、Gradle Wrapper 8.9**。`ktutils` 和 `xpler` 是仓库内的普通目录，不需要初始化 Git 子模块。
+正式版源码使用 **JDK 17、Android SDK／Build Tools 34、NDK 29.0.14206865、Gradle Wrapper 8.9**。GIF 原生计算随 Gradle 自动构建，使用静态 C++ 运行库。`ktutils` 和 `xpler` 是仓库内的普通目录，不需要初始化 Git 子模块。
 
 ```bash
-git clone --branch v1.6.0 --depth 1 https://github.com/hsien926/FreedomPlus.git
+git clone --branch v1.6.1 --depth 1 https://github.com/hsien926/FreedomPlus.git
 cd FreedomPlus
-./gradlew :core:testDebugUnitTest :app:assembleDebug
+./gradlew :core:testDebugUnitTest :core:testReleaseUnitTest :app:assembleDebug
 ```
 
 Windows 在项目根目录执行：
 
 ```powershell
-.\gradlew.bat :core:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat :core:testDebugUnitTest :core:testReleaseUnitTest :app:assembleDebug
 ```
 
-普通 Build CI 运行测试、编译 Debug 和未签名 Release，不使用正式密钥。Release CI 使用四项签名 Secrets 生成同证书候选，完成真实 APK／DEX／证书校验；维护者对同一候选覆盖安装复测后，才原样晋升为公开 Release。两条 CI 都不写入或覆盖公开 Release。自行构建正式包需单独提供签名配置；仓库和源码 ZIP 不含签名密钥、口令或本地 SDK 配置。自行签名的构建包不能覆盖本维护线的正式包。见[构建指南](<docs/构建.md>)与[发布检查清单](<docs/发布检查清单.md>)。
+普通 Build CI 对 PR 运行测试并编译 Debug 和未签名 Release，PR 不读取正式密钥；仓库内非 PR 构建可生成正式签名开发候选。Release CI 使用四项签名 Secrets 生成同证书候选，完成真实 APK／DEX／证书校验；维护者对同一候选覆盖安装复测后，才原样晋升为公开 Release。两条 CI 都不写入或覆盖公开 Release。自行构建正式包需单独提供签名配置；仓库和源码 ZIP 不含签名密钥、口令或本地 SDK 配置。自行签名的构建包不能覆盖本维护线的正式包。见[构建指南](<docs/构建.md>)与[发布检查清单](<docs/发布检查清单.md>)。
 
 ## 校验与反馈
 
 | 对象 | SHA-256 |
 |---|---|
-| [1.6.0 正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/FreedomPlus-1.6.0-release.apk) | 见本次发布的 [SHA256SUMS.txt](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.0/SHA256SUMS.txt) |
+| [1.6.1 正式 APK](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.1/FreedomPlus-1.6.1-release.apk) | `2608dcefb208a26746f9915e68f93efc72b19fdd92a01278f60ae196ddf3e8f8`，另见 [SHA256SUMS.txt](https://github.com/hsien926/FreedomPlus/releases/download/v1.6.1/SHA256SUMS.txt) |
 | 1.4.0 正式 APK（历史） | `f653cc0ec6ce1f65ee2202542b9604a263c7e0ef56736e1ff44864178e36ae1f` |
 | 本维护线的正式签名证书 | `d95f4b5986005e90e98a074ac4c918ccd63af338202bbfd81d8e0607b67d8874` |
 

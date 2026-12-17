@@ -85,7 +85,13 @@ public final class EmojiGifEncoder {
         finished = true;
     }
 
-    private Palette palette(int[] argb) {
+    private Palette palette(int[] argb) throws IOException {
+        byte[] accelerated = NativeEmojiPalette.palette(argb, width, height, transparency);
+        if (accelerated != null) {
+            if (accelerated.length != 768 + argb.length) throw new IOException("原生调色板长度无效");
+            return new Palette(java.util.Arrays.copyOfRange(accelerated, 0, 768),
+                    java.util.Arrays.copyOfRange(accelerated, 768, accelerated.length));
+        }
         int start = transparency ? 1 : 0;
         byte[] indices = new byte[argb.length];
         byte[] rgb = new byte[768];

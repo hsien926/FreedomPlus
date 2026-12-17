@@ -12,7 +12,6 @@ import android.os.Build
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
 import kotlin.math.abs
 
 internal object HeifEmojiDecoder {
@@ -174,11 +173,8 @@ internal object HeifEmojiDecoder {
     }
 
     private class Plane(plane: Image.Plane) {
-        private val buffer: ByteBuffer = plane.buffer
-        private val start = buffer.position()
-        private val row = plane.rowStride
-        private val pixel = plane.pixelStride
-        fun get(x: Int, y: Int): Int = buffer.get(start + y * row + x * pixel).toInt() and 255
+        private val reader = HeifPlaneReader(plane.buffer, plane.rowStride, plane.pixelStride)
+        fun get(x: Int, y: Int): Int = reader.get(x, y)
     }
 
     private fun extract_alpha(image: Image, format: MediaFormat, bytes: ByteArray, check: () -> Unit) {

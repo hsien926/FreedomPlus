@@ -27,6 +27,46 @@ class EmojiMediaSelectionTest {
         assertEquals(webp, EmojiMediaSelection.selectUrl(listOf(webp, gif), EmojiAnimateFormat.MP4))
     }
 
+    @Test fun candidate_order_keeps_all_sources_without_rewriting_cdn_parameters() {
+        val signed = "https://cdn.example/media~tplv.webp?format=webp&token=a%2Bb"
+        assertEquals(listOf(gif, signed, webp), EmojiMediaSelection.candidateUrls(
+            listOf(signed, gif, signed, " ", webp), EmojiAnimateFormat.GIF))
+    }
+
+    private class Model(val urlList: MutableList<String>)
+    private class Sources(val static_url: Model, val animate_url: Model, val preview: Model)
+    private open class ParentSources(val animateUrl: Model)
+    private class ChildSources(animate: Model, val staticUrl: Model, val firstPreview: Model, val secondPreview: Model) :
+        ParentSources(animate)
+
+    @Test fun named_animated_source_precedes_static_even_when_static_field_is_declared_first() {
+        val animated = mutableListOf("https://cdn.example/animated", "https://cdn.example/backup")
+        val sources = Sources(Model(mutableListOf(webp)), Model(animated), Model(mutableListOf("https://cdn.example/preview")))
+        val snapshot = EmojiSourceSnapshot.urls(sources)
+        animated.clear()
+        assertEquals(listOf("https://cdn.example/animated", "https://cdn.example/backup", "https://cdn.example/preview", webp), snapshot)
+    }
+
+    @Test fun empty_animated_source_does_not_hide_static_fallback() {
+        assertEquals(listOf(webp), EmojiSourceSnapshot.urls(Sources(Model(mutableListOf(webp)),
+            Model(mutableListOf()), Model(mutableListOf()))))
+    }
+
+    @Test fun inherited_animation_and_all_url_models_are_retained_per_options_instance() {
+        val first = ChildSources(Model(mutableListOf("https://cdn.example/a-motion")),
+            Model(mutableListOf("https://cdn.example/a-still")),
+            Model(mutableListOf("https://cdn.example/a-preview1")), Model(mutableListOf("https://cdn.example/a-preview2")))
+        val second = ChildSources(Model(mutableListOf("https://cdn.example/b-motion")),
+            Model(mutableListOf("https://cdn.example/b-still")),
+            Model(mutableListOf("https://cdn.example/b-preview1")), Model(mutableListOf("https://cdn.example/b-preview2")))
+        val first_snapshot = EmojiSourceSnapshot.urls(first)
+        assertEquals(listOf("https://cdn.example/b-motion", "https://cdn.example/b-preview1",
+            "https://cdn.example/b-preview2", "https://cdn.example/b-still"), EmojiSourceSnapshot.urls(second))
+        assertEquals(listOf("https://cdn.example/a-motion", "https://cdn.example/a-preview1",
+            "https://cdn.example/a-preview2", "https://cdn.example/a-still"), first_snapshot)
+        assertEquals(first_snapshot, EmojiSourceSnapshot.urls(first))
+    }
+
     @Test fun blank_sources_are_ignored_and_an_empty_list_is_empty() {
         assertEquals(gif, EmojiMediaSelection.selectUrl(listOf("", " ", gif), EmojiAnimateFormat.SOURCE))
         assertNull(EmojiMediaSelection.selectUrl(emptyList(), EmojiAnimateFormat.GIF))

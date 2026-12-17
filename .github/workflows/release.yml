@@ -16,6 +16,7 @@ concurrency:
 env:
   COMPILE_SDK: '34'
   BUILD_TOOLS: '34.0.0'
+  NDK_VERSION: '29.0.14206865'
 
 jobs:
   release:
@@ -34,7 +35,7 @@ jobs:
       - name: Install Android tools
         run: |
           set -euo pipefail
-          sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" > /dev/null
+          sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}" > /dev/null
           echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
       - uses: actions/setup-python@v5
@@ -68,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :core:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
+          ./gradlew :core:testDebugUnitTest :core:testReleaseUnitTest :app:assembleDebug :app:assembleRelease \
             --stacktrace -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
       - name: Prepare exact release assets
         env:
@@ -94,10 +95,14 @@ jobs:
           test "${#debug_apks[@]}" -eq 1
           python tools/release_checks.py junit --directory core/build/test-results/testDebugUnitTest \
             --out ci-verification/jvm-tests.json
+          python tools/release_checks.py junit --directory core/build/test-results/testReleaseUnitTest \
+            --out ci-verification/jvm-release-tests.json
           apksigner verify --verbose "${debug_apks[0]}" | tee ci-verification/debug-signature.txt
           python tools/verify_ci_apk.py --apk "${debug_apks[0]}" --out ci-verification/debug.json
           python tools/verify_ci_apk.py --apk "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
             --mapping "release-artifacts/FreedomPlus-${VERSION}-mapping.txt" --out ci-verification/release.json
+          python tools/verify_emoji_native.py --apk "release-artifacts/FreedomPlus-${VERSION}-release.apk" \
+            --out ci-verification/native-libraries.json
           cert_args=()
           if [ "$OFFICIAL_REPO" != "true" ]; then
             cert_args=(--skip-cert-pinning)
@@ -120,6 +125,8 @@ jobs:
           path: |
             core/build/test-results/testDebugUnitTest/*.xml
             core/build/reports/tests/testDebugUnitTest/**
+            core/build/test-results/testReleaseUnitTest/*.xml
+            core/build/reports/tests/testReleaseUnitTest/**
             ci-verification/*.json
             ci-verification/*.txt
           if-no-files-found: warn

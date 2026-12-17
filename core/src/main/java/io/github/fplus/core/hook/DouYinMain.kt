@@ -18,6 +18,7 @@ import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.NativeLibraryCache
 import io.github.fplus.core.helper.TimerExitHelper
+import io.github.fplus.core.hook.logic.gif.NativeEmojiPalette
 import io.github.fplus.plugin.injectRes
 import io.github.fplus.plugin.proxy.v1.PluginBridge
 import io.github.xpler.core.XplerLog
@@ -148,13 +149,15 @@ class DouYinMain(private val app: Application) {
         val libDir = ConfigV1.getConfigDir(app).child("lib").need()
         val libDexkit = libDir.child("libdexkit.so")
         val libMmkv = libDir.child("libmmkv.so")
+        val libEmoji = libDir.child("libfreedom_emoji.so")
         ZipFile(XplerModule.modulePath).use { zip ->
             val processAbis = if (Process.is64Bit()) Build.SUPPORTED_64_BIT_ABIS else Build.SUPPORTED_32_BIT_ABIS
             val abi = processAbis.firstOrNull { candidate ->
                 zip.getEntry("lib/$candidate/libdexkit.so") != null &&
-                    zip.getEntry("lib/$candidate/libmmkv.so") != null
+                    zip.getEntry("lib/$candidate/libmmkv.so") != null &&
+                    zip.getEntry("lib/$candidate/libfreedom_emoji.so") != null
             } ?: error("模块未包含当前进程的原生库：${processAbis.joinToString()}")
-            for (target in listOf(libDexkit, libMmkv)) {
+            for (target in listOf(libDexkit, libMmkv, libEmoji)) {
                 val entry = checkNotNull(zip.getEntry("lib/$abi/${target.name}"))
                 if (NativeLibraryCache.matches(target, entry.size, entry.crc)) continue
                 val temporary = File.createTempFile(".${target.name}-", ".part", libDir)
@@ -173,6 +176,7 @@ class DouYinMain(private val app: Application) {
         }
 
         System.load(libDexkit.absolutePath)
+        check(NativeEmojiPalette.load(libEmoji.absolutePath)) { "表情原生调色板初始化失败" }
         ConfigV1.initialize(app) { _ ->
             System.load(libMmkv.absolutePath)
         }

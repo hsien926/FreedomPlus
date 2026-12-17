@@ -18,6 +18,7 @@ concurrency:
 env:
   COMPILE_SDK: '34'
   BUILD_TOOLS: '34.0.0'
+  NDK_VERSION: '29.0.14206865'
 
 jobs:
   build:
@@ -36,7 +37,7 @@ jobs:
       - name: Install Android tools
         run: |
           set -euo pipefail
-          sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" > /dev/null
+          sdkmanager --install "platforms;android-${COMPILE_SDK}" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}" > /dev/null
           echo "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@v4
       - uses: actions/setup-python@v5
@@ -66,7 +67,7 @@ jobs:
           mkdir -p ci-verification
           python -m unittest discover -s tools -p 'test_*.py' -v 2>&1 | tee ci-verification/python-tests.txt
           chmod +x gradlew
-          ./gradlew :core:testDebugUnitTest :app:assembleDebug :app:assembleRelease \
+          ./gradlew :core:testDebugUnitTest :core:testReleaseUnitTest :app:assembleDebug :app:assembleRelease \
             -PversionSuffix="${{ steps.version.outputs.suffix }}" --stacktrace \
             -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8"
       - name: Verify metadata, signatures and DEX
@@ -78,6 +79,8 @@ jobs:
           mkdir -p ci-verification
           python tools/release_checks.py junit --directory core/build/test-results/testDebugUnitTest \
             --out ci-verification/jvm-tests.json
+          python tools/release_checks.py junit --directory core/build/test-results/testReleaseUnitTest \
+            --out ci-verification/jvm-release-tests.json
           shopt -s nullglob
           debug_apks=(app/build/outputs/apk/debug/*.apk)
           release_apks=(app/build/outputs/apk/release/*.apk)
@@ -100,6 +103,7 @@ jobs:
           python tools/verify_ci_apk.py --suffix "${{ steps.version.outputs.suffix }}" \
             --apk "${release_apks[0]}" --mapping app/build/outputs/mapping/release/mapping.txt \
             --out ci-verification/release.json
+          python tools/verify_emoji_native.py --apk "${release_apks[0]}" --out ci-verification/native-libraries.json
           python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
           import json
           import os
@@ -128,6 +132,8 @@ jobs:
           path: |
             core/build/test-results/testDebugUnitTest/*.xml
             core/build/reports/tests/testDebugUnitTest/**
+            core/build/test-results/testReleaseUnitTest/*.xml
+            core/build/reports/tests/testReleaseUnitTest/**
             ci-verification/*.json
             ci-verification/*.txt
           if-no-files-found: warn

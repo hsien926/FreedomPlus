@@ -6,14 +6,19 @@ import io.github.fplus.core.config.EmojiAnimateFormat
 
 object EmojiMediaSelection {
     fun selectUrl(urls: List<String>, format: EmojiAnimateFormat): String? {
-        val candidates = urls.filter { it.isNotBlank() }
+        return candidateUrls(urls, format).firstOrNull()
+    }
+
+    /** URL 仅作稳定排序；是否动画必须由下载后的内容确认。保留 CDN 查询参数。 */
+    fun candidateUrls(urls: List<String>, format: EmojiAnimateFormat): List<String> {
+        val candidates = urls.filter { it.isNotBlank() }.distinct()
         val preferred = when (format) {
             EmojiAnimateFormat.SOURCE -> null
             EmojiAnimateFormat.GIF -> "gif"
             EmojiAnimateFormat.MP4 -> "mp4"
         }
-        return preferred?.let { suffix -> candidates.firstOrNull { knownExtension(it) == suffix } }
-            ?: candidates.firstOrNull()
+        return if (preferred == null) candidates else candidates.filter { knownExtension(it) == preferred } +
+            candidates.filter { knownExtension(it) != preferred }
     }
 
     fun knownExtension(url: String): String? {

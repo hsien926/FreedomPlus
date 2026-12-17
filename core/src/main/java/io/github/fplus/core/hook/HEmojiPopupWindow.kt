@@ -7,6 +7,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.hook.logic.SaveEmojiLogic
+import io.github.fplus.core.hook.logic.EmojiSourceSnapshot
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
@@ -30,12 +31,7 @@ class HEmojiPopupWindow : BaseHook() {
             if (!config.isEmojiDownload)
                 return
 
-            // 动图优先; animateUrl 存在但 urlList 为空时同样要回退到 staticUrl.
-            // 旧实现用 `?:` 只判 null, 列表为空会被当成"已取到", 结果保存不下.
-            val detailEmoji = emoji?.detailEmoji
-            popUrlList = detailEmoji?.animateUrl?.urlList?.takeIf { it.isNotEmpty() }
-                ?: detailEmoji?.staticUrl?.urlList?.takeIf { it.isNotEmpty() }
-                ?: emptyList()
+            popUrlList = EmojiSourceSnapshot.urls(emoji?.detailEmoji)
         }.onFailure {
             XplerLog.e(it)
         }
@@ -50,11 +46,12 @@ class HEmojiPopupWindow : BaseHook() {
 
             val view = result?.asOrNull<TextView>() ?: return
             if (view.text == "添加到表情") {
+                val snapshot = popUrlList.toList()
                 view.text = "添加到表情 (长按保存)"
                 view.isLongClickable = true
                 view.isHapticFeedbackEnabled = false
                 view.setOnLongClickListener {
-                    SaveEmojiLogic(this@HEmojiPopupWindow, it.context, popUrlList)
+                    SaveEmojiLogic(this@HEmojiPopupWindow, it.context, snapshot, comment_animation = true)
                     true
                 }
             }

@@ -6,6 +6,7 @@ plugins {
 android {
     namespace "io.github.fplus.core"
     compileSdk 34
+    ndkVersion "29.0.14206865"
 
     defaultConfig {
         minSdk 24
@@ -14,7 +15,12 @@ android {
         consumerProguardFiles "consumer-rules.pro"
 
         ndk {
-            abiFilters "armeabi", "armeabi-v7a", "armeabi-v8a", "arm64-v8a", "x86", "x86_64"
+            abiFilters "armeabi-v7a", "arm64-v8a"
+        }
+        externalNativeBuild {
+            ndkBuild {
+                arguments "NDK_APPLICATION_MK:=${file('src/main/cpp/Application.mk').absolutePath}"
+            }
         }
     }
 
@@ -37,6 +43,11 @@ android {
     }
     kotlinOptions {
         jvmTarget = "11"
+    }
+    externalNativeBuild {
+        ndkBuild {
+            path file("src/main/cpp/Android.mk")
+        }
     }
 }
 

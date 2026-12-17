@@ -6,6 +6,7 @@ import com.freegang.extension.child
 import com.freegang.extension.need
 import com.freegang.ktutils.io.FileKind
 import com.freegang.ktutils.io.KFileUtils
+import com.freegang.ktutils.log.KLogCat
 import com.freegang.ktutils.media.KMediaUtils
 import com.freegang.ktutils.net.KHttpUtils
 import io.github.fplus.core.base.BaseHook
@@ -29,11 +30,14 @@ class SaveEmojiLogic(
     init {
         runCatching {
             val format = EmojiAnimateFormat.fromLabel(config.emojiAnimateFormat)
-            val url = EmojiMediaSelection.selectUrl(urlList, format)
+            val candidates = EmojiMediaSelection.candidateUrls(urlList, format)
+            val animation_pipeline = comment_animation || format == EmojiAnimateFormat.GIF
+            KLogCat.tagI("EmojiSaveEntry", "候选数=${candidates.size}，评论场景=$comment_animation，偏好=${format.label}，动画处理=$animation_pipeline")
+            val url = candidates.firstOrNull()
             if (url == null) {
                 hook.showToast(context, "未获取到表情内容")
-            } else if (comment_animation) {
-                CommentEmojiGifSave.start(hook, context, url, format)
+            } else if (animation_pipeline) {
+                CommentEmojiGifSave.start(hook, context, candidates, format)
             } else onSaveEmoji(url, format)
         }.onFailure { XplerLog.e(it) }
     }

@@ -4,14 +4,13 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.widget.TextView
 import com.freegang.extension.contentView
-import com.freegang.extension.findField
 import com.freegang.extension.firstOrNull
-import com.ss.android.ugc.aweme.base.model.UrlModel
 import com.ss.android.ugc.aweme.emoji.store.view.EmojiBottomSheetDialog
 import com.ss.android.ugc.aweme.emoji.views.EmojiDetailDialog
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.hook.logic.SaveEmojiLogic
+import io.github.fplus.core.hook.logic.EmojiSourceSnapshot
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.CallMethods
 import io.github.xpler.core.hookBlockRunning
@@ -19,11 +18,12 @@ import io.github.xpler.core.hookClass
 import io.github.xpler.core.lparam
 import io.github.xpler.core.proxy.MethodParam
 import kotlinx.coroutines.delay
+import java.util.WeakHashMap
 
 class HEmojiDetailDialog : BaseHook(), CallMethods {
     private val config get() = ConfigV1.get()
 
-    private var urlList: List<String> = emptyList()
+    private val dialog_sources = WeakHashMap<Any, List<String>>()
 
     override fun setTargetClass(): Class<*> {
         return EmojiDetailDialog::class.java
@@ -37,11 +37,12 @@ class HEmojiDetailDialog : BaseHook(), CallMethods {
                     if (!config.isEmojiDownload) return@onAfter
                     if (!targetClass.isInstance(thisObject)) return@onAfter  // 非 EmojiDetailDialog, 直接结束
 
+                    val emojiDialog = thisObject as EmojiDetailDialog
                     singleLaunchMain {
                         delay(500L)
 
-                        val emojiDialog = thisObject as EmojiDetailDialog
-                        if (urlList.isEmpty())
+                        val snapshot = synchronized(dialog_sources) { dialog_sources[emojiDialog] }.orEmpty()
+                        if (snapshot.isEmpty())
                             return@singleLaunchMain
 
                         val contentView = emojiDialog.window?.contentView ?: return@singleLaunchMain
@@ -53,7 +54,7 @@ class HEmojiDetailDialog : BaseHook(), CallMethods {
                                 text = "添加表情 (长按保存)"
                                 isHapticFeedbackEnabled = false
                                 setOnLongClickListener {
-                                    SaveEmojiLogic(this@HEmojiDetailDialog, it.context, urlList)
+                                    SaveEmojiLogic(this@HEmojiDetailDialog, it.context, snapshot, comment_animation = true)
                                     true
                                 }
                             }
@@ -69,16 +70,9 @@ class HEmojiDetailDialog : BaseHook(), CallMethods {
     override fun callOnAfterMethods(params: MethodParam) {
         hookBlockRunning(params) {
             if (!config.isEmojiDownload) return
-            if (urlList.isNotEmpty()) return
-
-            // 取第一个 urlList 非空的 UrlModel 字段.
-            // 旧实现只取"首个 UrlModel 字段", 一旦该字段(通常是 animateUrl)列表为空, 就永远保存不了.
-            urlList = thisObject
-                ?.findField { type(UrlModel::class.java) }
-                ?.getValues(thisObject)
-                ?.filterIsInstance<UrlModel>()
-                ?.firstNotNullOfOrNull { model -> model.urlList?.takeIf { it.isNotEmpty() } }
-                ?: emptyList()
+            val dialog = thisObject ?: return
+            val urls = EmojiSourceSnapshot.urls(dialog)
+            if (urls.isNotEmpty()) synchronized(dialog_sources) { dialog_sources[dialog] = urls }
         }.onFailure {
             XplerLog.e(it)
         }

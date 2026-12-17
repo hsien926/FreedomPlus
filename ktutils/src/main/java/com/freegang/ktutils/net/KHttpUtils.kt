@@ -7,9 +7,16 @@ import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 object KHttpUtils {
     val ANDROUD_UA get() = System.getProperty("http.agent")
+    private val download_deadlines by lazy {
+        ScheduledThreadPoolExecutor(1) { work ->
+            Thread(work, "freedom-download-deadline").apply { isDaemon = true }
+        }.apply { removeOnCancelPolicy = true }
+    }
 
     @Throws(IOException::class)
     private fun commonConnection(url: URL): HttpURLConnection {
@@ -90,6 +97,49 @@ object KHttpUtils {
             return null
         } finally {
             connect?.disconnect()
+        }
+    }
+
+    /** 单个候选使用总时限；持续缓慢返回数据也不能无限重置 readTimeout。 */
+    @JvmStatic
+    @Throws(IOException::class)
+    fun downloadBounded(
+        sourceUrl: String,
+        file: File,
+        maxBytes: Long,
+        timeoutMillis: Long = 15_000,
+        checkpoint: () -> Unit = {},
+    ): File {
+        require(maxBytes > 0 && timeoutMillis in 1..120_000)
+        checkpoint()
+        val started = System.nanoTime()
+        val connection = commonConnection(URL(sourceUrl)).apply {
+            connectTimeout = minOf(5_000L, timeoutMillis).toInt()
+            readTimeout = minOf(5_000L, timeoutMillis).toInt()
+        }
+        fun check() {
+            checkpoint()
+            if ((System.nanoTime() - started) / 1_000_000 >= timeoutMillis) {
+                throw java.net.SocketTimeoutException("表情候选下载超过总时限")
+            }
+        }
+        val deadline = download_deadlines.schedule({ connection.disconnect() }, timeoutMillis, TimeUnit.MILLISECONDS)
+        try {
+            DownloadIntegrity.requireSuccessfulStatus(connection.responseCode)
+            val header = connection.getHeaderField("Content-Length")
+            if (header != null && connection.getHeaderField("Transfer-Encoding") != null) {
+                throw IOException("下载响应同时声明两种长度机制")
+            }
+            val total = DownloadIntegrity.declaredLength(header)
+            if (total > maxBytes) throw IOException("表情原文件超过处理上限")
+            check()
+            return DownloadIntegrity.save(connection.inputStream.buffered(), file, total) { count ->
+                check()
+                if (count > maxBytes) throw IOException("表情原文件超过处理上限")
+            }
+        } finally {
+            deadline.cancel(false)
+            connection.disconnect()
         }
     }
 

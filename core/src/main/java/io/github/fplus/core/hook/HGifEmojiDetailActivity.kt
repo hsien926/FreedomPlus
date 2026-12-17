@@ -13,6 +13,7 @@ import de.robv.android.xposed.XC_MethodHook
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.hook.logic.SaveEmojiLogic
+import io.github.fplus.core.hook.logic.EmojiSourceSnapshot
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.proxy.MethodParam
@@ -21,8 +22,6 @@ import kotlinx.coroutines.delay
 
 class HGifEmojiDetailActivity : BaseHook() {
     private val config get() = ConfigV1.get()
-
-    private var urlList: List<String> = emptyList()
 
     override fun setTargetClass(): Class<*> {
         return GifEmojiDetailActivity::class.java
@@ -35,13 +34,12 @@ class HGifEmojiDetailActivity : BaseHook() {
                 return
             val gifEmoji = thisActivity.intent.getSerializableExtra("gif_emoji") as Emoji? ?: return
 
-            val animateUrl = gifEmoji.animateUrl
-            urlList = animateUrl?.urlList ?: emptyList()
+            val urlList = EmojiSourceSnapshot.urls(gifEmoji)
 
             if (urlList.isEmpty())
                 return
 
-            rebuildView(thisActivity as GifEmojiDetailActivity)
+            rebuildView(thisActivity as GifEmojiDetailActivity, urlList)
         }.onFailure {
             XplerLog.e(it)
         }
@@ -49,7 +47,7 @@ class HGifEmojiDetailActivity : BaseHook() {
 
     // 重构布局
     @SuppressLint("SetTextI18n")
-    private fun rebuildView(activity: GifEmojiDetailActivity) {
+    private fun rebuildView(activity: GifEmojiDetailActivity, urlList: List<String>) {
         singleLaunchMain {
             delay(200L)
 
