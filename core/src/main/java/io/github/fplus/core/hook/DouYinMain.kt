@@ -93,6 +93,7 @@ class DouYinMain(private val app: Application) {
                 },
                 searchAfter = {
                     HCrashTolerance()
+                    HAdFeedAigcLayoutGuard()
                     HSideBarNestedScrollView()
                     HCornerExtensionsPopupWindow()
                     HMainBottomTabView()
