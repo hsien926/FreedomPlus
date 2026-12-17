@@ -7,6 +7,8 @@ import java.util.List;
 public class ImageUrlStruct {
     public List<String> downloadUrlList;
 
+    public List<String> watermarkFreeDownloadUrlList;
+
     public List<String> maskUrlList;
 
     public String uri;

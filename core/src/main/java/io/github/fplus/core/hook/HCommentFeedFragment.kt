@@ -25,6 +25,7 @@ import io.github.fplus.core.helper.HookInstallGuard
 import io.github.fplus.core.hook.logic.CommentMotionSaveLogic
 import io.github.fplus.core.hook.logic.SaveCommentNewLogic
 import io.github.fplus.core.hook.logic.animatedVideoUrlList
+import io.github.fplus.core.hook.logic.watermarkFreeImageUrlList
 import io.github.fplus.drawable.selectorDrawable
 import io.github.fplus.drawable.shapeDrawable
 import io.github.xpler.core.XplerLog
@@ -68,7 +69,13 @@ class HCommentFeedFragment : BaseHook() {
                     val raw_images: List<Any> = comment?.imageList?.takeIf { it.isNotEmpty() }
                         ?: aweme?.images ?: emptyList()
                     val images = raw_images.map { image ->
-                        val still = CommentMediaResolver.image_urls(image)
+                        // ImageUrlStruct 走无水印优先级（watermark_free_download_url_list → url_list）；
+                        // CommentImageStruct 仍由通用解析器优先取 origin_url 原图。
+                        val still = if (image is ImageUrlStruct) {
+                            image.watermarkFreeImageUrlList()
+                        } else {
+                            CommentMediaResolver.image_urls(image)
+                        }
                         if (image is ImageUrlStruct) {
                             val legacy_video = runCatching { image.animatedVideoUrlList() }.getOrDefault(emptyList())
                             CommentMedia(still, legacy_video)

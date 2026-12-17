@@ -8,6 +8,7 @@ import com.freegang.ktutils.net.KHttpUtils
 import com.ss.android.ugc.aweme.feed.model.Aweme
 import com.ss.android.ugc.aweme.feed.model.Video
 import com.ss.ugc.aweme.ImageUrlStruct
+import io.github.fplus.core.helper.CommentMediaResolver
 import io.github.xpler.core.XplerLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -122,6 +123,12 @@ private fun urlListOf(field: Field, target: Any): List<String>? {
     }.getOrNull()
 }
 
+/**
+ * 视频下载地址只取 `play_addr*` 播放源。
+ * 模块直接下载 play_addr* 播放源，不调用抖音“保存到相册”的 IWaterMarkService.g0 水印合成链路；
+ * 实测 41.0.0：play_addr 画面无水印，download_addr 自带角标水印。
+ * 不要在这里回退 `download_addr` / `download_suffix_logo_addr` / `caption_download_addr`。
+ */
 fun Aweme.getH265VideoUrlList(): List<String> {
     val video = video ?: return emptyList()
     return video.findVideoUrlList(
@@ -148,6 +155,28 @@ fun Aweme.getAutoVideoUrlList(): List<String> {
 
 fun Aweme.getImageUrlList(): List<ImageUrlStruct> {
     return images ?: return emptyList()
+}
+
+/**
+ * 图文作品下载用的无水印图片地址（按字段优先级取第一组可用地址）。
+ *
+ * 抖音 41.0.0 的 ImageUrlStruct 同时携带三组地址：
+ *  - `watermark_free_download_url_list`：服务端提供的无水印下载图，优先使用；
+ *  - `url_list`：信息流展示图，未叠加下载水印；
+ *  - `download_url_list`：带水印的“保存到相册”图（模块旧实现优先用了这组）。
+ *
+ * 字段按名称反射读取，旧版本缺少 `watermarkFreeDownloadUrlList` 时自动降级，
+ * 不会触发 NoSuchFieldError。
+ */
+fun ImageUrlStruct.watermarkFreeImageUrlList(): List<String> = watermarkFreeImageUrls(this)
+
+internal fun watermarkFreeImageUrls(image: Any): List<String> {
+    val fieldNames = listOf("watermarkFreeDownloadUrlList", "urlList", "downloadUrlList")
+    for (name in fieldNames) {
+        val urls = CommentMediaResolver.urls(CommentMediaResolver.named_value(image, name))
+        if (urls.isNotEmpty()) return urls
+    }
+    return emptyList()
 }
 
 /**
