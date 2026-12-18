@@ -20,7 +20,6 @@ import com.ss.ugc.aweme.ImageUrlStruct
 import de.robv.android.xposed.XposedBridge
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
-import io.github.fplus.core.helper.CommentMediaResolver
 import io.github.webdav.WebDav
 import io.github.xpler.core.XplerLog
 import kotlinx.coroutines.CancellationException
@@ -390,7 +389,7 @@ class DownloadLogic(
         progress_text: String,
     ): ImageDownloadResult {
         val image_file = download_image_asset(
-            CommentMediaResolver.image_urls(image).firstOrNull(),
+            image.watermarkFreeImageUrlList().firstOrNull(),
             File(mImageParent.need(), mPureFileName.secureFilename("_${index + 1}.jpg")),
             notify, progress_text, transcode_image = true,
         )
