@@ -144,6 +144,9 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
     private var _isImmersive = MutableLiveData(false)
     val isImmersive: LiveData<Boolean> = _isImmersive
 
+    private var _isRestoreMusicPlateRotation = MutableLiveData(false)
+    val isRestoreMusicPlateRotation: LiveData<Boolean> = _isRestoreMusicPlateRotation
+
     private var _isRelatedSearchOpaque = MutableLiveData(false)
     val isRelatedSearchOpaque: LiveData<Boolean> = _isRelatedSearchOpaque
 
@@ -237,6 +240,7 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
             setDefaultAutoPlay(config.defaultAutoPlay)
             _isHighRefreshRate.value = withContext(Dispatchers.IO) { config.isHighRefreshRate }
             changeIsImmersive(config.isImmersive)
+            changeRestoreMusicPlateRotation(config.isRestoreMusicPlateRotation)
             changeRelatedSearchOpaque(config.isRelatedSearchOpaque)
             changeLocationAnchorOpaque(config.isLocationAnchorOpaque)
             setSystemControllerValue(config.systemControllerValue)
@@ -510,6 +514,12 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
     fun changeLocationAnchorOpaque(value: Boolean) {
         _isLocationAnchorOpaque.value = value
         config.isLocationAnchorOpaque = value
+    }
+
+    // 全屏沉浸：恢复右下角音乐唱片转动
+    fun changeRestoreMusicPlateRotation(value: Boolean) {
+        _isRestoreMusicPlateRotation.value = value
+        config.isRestoreMusicPlateRotation = value
     }
 
     // 系统隐藏项(状态栏、导航栏)

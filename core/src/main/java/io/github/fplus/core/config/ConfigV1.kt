@@ -660,6 +660,16 @@ class ConfigV1 private constructor() {
             field = value
         }
 
+    /// 全屏沉浸：恢复右下角音乐唱片转动。默认 false = 暂停唱片转动
+    var isRestoreMusicPlateRotation: Boolean = false
+        get() {
+            return mmkv.getBoolean("restoreMusicPlateRotation", false)
+        }
+        set(value) {
+            mmkv.putBoolean("restoreMusicPlateRotation", value)
+            field = value
+        }
+
     /// 底 bar（相关搜索 / 上升热点）保持不透明。默认 false = 透明
     var isRelatedSearchOpaque: Boolean = false
         get() {
