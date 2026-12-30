@@ -1592,6 +1592,7 @@ class FreedomSettingActivity : XplerActivity() {
             val isHideNavigateBar = remember { mutableStateOf(systemControllerValue[1]) }
             val isRelatedSearchOpaque = remember { mutableStateOf(model.isRelatedSearchOpaque.value ?: false) }
             val isLocationAnchorOpaque = remember { mutableStateOf(model.isLocationAnchorOpaque.value ?: false) }
+            val isRestoreMusicPlateRotation = remember { mutableStateOf(model.isRestoreMusicPlateRotation.value ?: false) }
             FMessageDialog(
                 title = "请选择系统隐藏项",
                 confirm = "更改",
@@ -1606,6 +1607,7 @@ class FreedomSettingActivity : XplerActivity() {
                     )
                     model.changeRelatedSearchOpaque(isRelatedSearchOpaque.value)
                     model.changeLocationAnchorOpaque(isLocationAnchorOpaque.value)
+                    model.changeRestoreMusicPlateRotation(isRestoreMusicPlateRotation.value)
                     showRestartAppDialog.value = true
                 },
             ) {
@@ -1639,6 +1641,14 @@ class FreedomSettingActivity : XplerActivity() {
                         checked = isLocationAnchorOpaque,
                         onCheckedChange = {
                             isLocationAnchorOpaque.value = it
+                        },
+                    )
+
+                    CheckBoxItem(
+                        text = "恢复右下角音乐唱片转动",
+                        checked = isRestoreMusicPlateRotation,
+                        onCheckedChange = {
+                            isRestoreMusicPlateRotation.value = it
                         },
                     )
                 }

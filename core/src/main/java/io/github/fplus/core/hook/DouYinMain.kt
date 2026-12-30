@@ -104,6 +104,8 @@ class DouYinMain(private val app: Application) {
                     HSeekBarSpeedModeBottomMask()
                     HLongPressLayout()
                     HVideoViewHolder()
+                    // 音乐唱片控制：半透明开启时关闭 GL 唱片直出；默认暂停右下角唱片转动（可在全屏沉浸中恢复）
+                    HMusicPlateControl()
                     HFeedPlayerView()
                     HFeedAvatarPresenter()
                     // 底部渐变压暗层只由 HMainActivity 的布局监听在「直播页」上临时抹掉，
