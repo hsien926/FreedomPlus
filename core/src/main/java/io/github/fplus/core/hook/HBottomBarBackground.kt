@@ -59,6 +59,7 @@ class HBottomBarBackground : BaseHook() {
 
     /** 底栏子树与祖先背景分别登记，均只保留弱引用。 */
     private val background_scope = BottomBarBackgroundScope<View>()
+    private val loggedLegacyPresenters = mutableSetOf<String>()
 
     override fun setTargetClass(): Class<*> {
         return findClass(PRESENTER)
@@ -136,7 +137,16 @@ class HBottomBarBackground : BaseHook() {
                         hookBlockRunning(this) {
                             val barView = args.firstOrNull { it is View } as? View
                                 ?: return@hookBlockRunning
-                            runOnMain { handleBarView(barView) }
+                            val presenterName = thisObject?.javaClass?.name.orEmpty()
+                            runOnMain {
+                                handleBarView(barView)
+                                // 每种旧底栏只记录一次，便于确认新版宿主实际命中；不保留 View 引用。
+                                if (loggedLegacyPresenters.add(presenterName)) {
+                                    val color = (barView.background as? ColorDrawable)?.color
+                                    XplerLog.i("BottomBar: legacy=$presenterName, alpha=${barView.alpha}, " +
+                                        "clear=${config.isImmersive && !config.isRelatedSearchOpaque}, background=$color")
+                                }
+                            }
                         }.onFailure { XplerLog.e(it) }
                     }
                 }

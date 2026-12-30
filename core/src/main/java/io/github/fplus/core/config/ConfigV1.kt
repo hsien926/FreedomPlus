@@ -10,6 +10,7 @@ import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKV.LibLoader
 import io.github.webdav.WebDav
 import io.github.fplus.core.helper.HighRefreshConfigClient
+import io.github.fplus.core.helper.MusicPlatePolicy
 import org.json.JSONObject
 import java.io.File
 
@@ -660,10 +661,10 @@ class ConfigV1 private constructor() {
             field = value
         }
 
-    /// 全屏沉浸：恢复右下角音乐唱片转动。默认 false = 暂停唱片转动
-    var isRestoreMusicPlateRotation: Boolean = false
+    /// 音乐唱片转动独立于全屏沉浸；默认保持宿主行为，已有显式选择保持不变。
+    var isRestoreMusicPlateRotation: Boolean = MusicPlatePolicy.DEFAULT_RESTORE_ROTATION
         get() {
-            return mmkv.getBoolean("restoreMusicPlateRotation", false)
+            return mmkv.getBoolean("restoreMusicPlateRotation", MusicPlatePolicy.DEFAULT_RESTORE_ROTATION)
         }
         set(value) {
             mmkv.putBoolean("restoreMusicPlateRotation", value)

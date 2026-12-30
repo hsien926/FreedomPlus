@@ -73,7 +73,8 @@ class DouYinMain(private val app: Application) {
                 // 32 -> 33：40.6.0 适配（防撤回 / 表情包 / tabLanding / detailPage / feedAvatar
                 //           / autoPlayController / longPressEvent）
                 // 33 -> 34：重启入口限定 static void Context，排除实例方法造成的多匹配。
-                version = 34,
+                // 34 -> 35：音乐唱片 GL getter 纳入共享定位和缓存。
+                version = 35,
                 searchBefore = {
                     HPhoneWindow()
                     HActivity()
@@ -104,7 +105,7 @@ class DouYinMain(private val app: Application) {
                     HSeekBarSpeedModeBottomMask()
                     HLongPressLayout()
                     HVideoViewHolder()
-                    // 音乐唱片控制：半透明开启时关闭 GL 唱片直出；默认暂停右下角唱片转动（可在全屏沉浸中恢复）
+                    // 音乐唱片半透明修复及独立转动偏好，默认保留宿主转动行为。
                     HMusicPlateControl()
                     HFeedPlayerView()
                     HFeedAvatarPresenter()

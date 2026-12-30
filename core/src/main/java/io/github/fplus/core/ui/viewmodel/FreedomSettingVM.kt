@@ -14,6 +14,7 @@ import com.freegang.ktutils.app.KAppUtils
 import com.freegang.ktutils.net.KUrlUtils
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.config.EmojiAnimateFormat
+import io.github.fplus.core.helper.MusicPlatePolicy
 import io.github.webdav.WebDav
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -144,7 +145,7 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
     private var _isImmersive = MutableLiveData(false)
     val isImmersive: LiveData<Boolean> = _isImmersive
 
-    private var _isRestoreMusicPlateRotation = MutableLiveData(false)
+    private var _isRestoreMusicPlateRotation = MutableLiveData(MusicPlatePolicy.DEFAULT_RESTORE_ROTATION)
     val isRestoreMusicPlateRotation: LiveData<Boolean> = _isRestoreMusicPlateRotation
 
     private var _isRelatedSearchOpaque = MutableLiveData(false)
@@ -516,7 +517,7 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
         config.isLocationAnchorOpaque = value
     }
 
-    // 全屏沉浸：恢复右下角音乐唱片转动
+    // 音乐唱片转动（独立于全屏沉浸）
     fun changeRestoreMusicPlateRotation(value: Boolean) {
         _isRestoreMusicPlateRotation.value = value
         config.isRestoreMusicPlateRotation = value

@@ -21,6 +21,7 @@ import org.luckypray.dexkit.result.ClassData
 import org.luckypray.dexkit.result.ClassDataList
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.result.MethodDataList
+import org.luckypray.dexkit.query.matchers.FieldMatcher
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 
@@ -61,6 +62,7 @@ object DexkitBuilder {
     var feedAvatarPresenterClazz: Class<*>? = null
     var livePhotoClazz: Class<*>? = null
     var tabLandingClazz: Class<*>? = null
+    var musicPlateGlSwitchMethods: List<Method> = emptyList()
 
     /**
      * 只是为了解决出现的各种稀奇古怪的情况。
@@ -108,6 +110,17 @@ object DexkitBuilder {
         KLogCat.tagI(TAG, "Dexkit开始搜索: ${lparam.appInfo.sourceDir}")
         // System.loadLibrary("dexkit")
         DexKitBridge.create(lparam.appInfo.sourceDir).use { bridge ->
+            musicPlateGlSwitchMethods = runCatching {
+                bridge.findMethod {
+                    matcher {
+                        declaredClass = "com.ss.android.ugc.playerkit.exp.PlayerSettingCenter"
+                        returnType = "boolean"
+                        paramCount = 0
+                        addUsingField(FieldMatcher().apply { name = "isRunPlateAnimationDirectly\$delegate" })
+                    }
+                }.instanceAll("musicPlateGlSwitch")
+            }.onFailure { KLogCat.tagE(TAG, it) }.getOrDefault(emptyList())
+
             // 40.6.0 起该类被移入 panel.ui 子包（旧版本在同级 sidebar 包），故两条路径都试
             val sideBarNestedScrollView = bridge.findClass {
                 matcher {
@@ -747,6 +760,15 @@ object DexkitBuilder {
         livePhotoClazz = classCache.getStringOrDefault("livePhoto").loadOrFindClass()
         tabLandingClazz = classCache.getStringOrDefault("tabLanding").loadOrFindClass()
         feedAvatarPresenterClazz = classCache.getStringOrDefault("feedAvatarPresenter").loadOrFindClass()
+        val plateMethods = cache.optJSONObject("methods")?.optJSONArray("musicPlateGlSwitch") ?: JSONArray()
+        musicPlateGlSwitchMethods = (0 until plateMethods.length()).mapNotNull { index ->
+            runCatching {
+                val entry = plateMethods.getJSONObject(index)
+                entry.getString("className").loadOrFindClass()
+                    ?.getDeclaredMethod(entry.getString("methodName"))
+                    ?.takeIf { it.returnType == Boolean::class.javaPrimitiveType }
+            }.getOrNull()
+        }
     }
 
     /**

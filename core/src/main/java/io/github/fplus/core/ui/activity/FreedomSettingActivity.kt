@@ -69,6 +69,7 @@ import com.freegang.ktutils.app.KToastUtils
 import io.github.fplus.core.config.EmojiAnimateFormat
 import io.github.fplus.core.helper.HostRestartHelper
 import io.github.fplus.core.helper.HighlightStyleBuilder
+import io.github.fplus.core.helper.MusicPlatePolicy
 import io.github.fplus.core.ui.ModuleTheme
 import io.github.fplus.core.ui.asDp
 import io.github.fplus.core.ui.component.FCard
@@ -293,6 +294,7 @@ class FreedomSettingActivity : XplerActivity() {
             item { AutoPlayItem() }
             item { HighRefreshRateItem() }
             item { ImmersiveItem() }
+            item { MusicPlateRotationItem() }
             item { CommentColorModeItem() }
             item { WebDavItem() }
             item { TimedExitItem() }
@@ -1592,7 +1594,6 @@ class FreedomSettingActivity : XplerActivity() {
             val isHideNavigateBar = remember { mutableStateOf(systemControllerValue[1]) }
             val isRelatedSearchOpaque = remember { mutableStateOf(model.isRelatedSearchOpaque.value ?: false) }
             val isLocationAnchorOpaque = remember { mutableStateOf(model.isLocationAnchorOpaque.value ?: false) }
-            val isRestoreMusicPlateRotation = remember { mutableStateOf(model.isRestoreMusicPlateRotation.value ?: false) }
             FMessageDialog(
                 title = "请选择系统隐藏项",
                 confirm = "更改",
@@ -1607,7 +1608,6 @@ class FreedomSettingActivity : XplerActivity() {
                     )
                     model.changeRelatedSearchOpaque(isRelatedSearchOpaque.value)
                     model.changeLocationAnchorOpaque(isLocationAnchorOpaque.value)
-                    model.changeRestoreMusicPlateRotation(isRestoreMusicPlateRotation.value)
                     showRestartAppDialog.value = true
                 },
             ) {
@@ -1643,17 +1643,25 @@ class FreedomSettingActivity : XplerActivity() {
                             isLocationAnchorOpaque.value = it
                         },
                     )
-
-                    CheckBoxItem(
-                        text = "恢复右下角音乐唱片转动",
-                        checked = isRestoreMusicPlateRotation,
-                        onCheckedChange = {
-                            isRestoreMusicPlateRotation.value = it
-                        },
-                    )
                 }
             }
         }
+    }
+
+    @Composable
+    private fun MusicPlateRotationItem() {
+        val checked = model.isRestoreMusicPlateRotation.observeAsState(MusicPlatePolicy.DEFAULT_RESTORE_ROTATION)
+        val change: (Boolean) -> Unit = {
+            model.changeRestoreMusicPlateRotation(it)
+            showRestartAppDialog.value = true
+        }
+        SwitchItem(
+            text = "音乐唱片转动",
+            subtext = "默认跟随抖音；关闭后固定右下角唱片角度。独立于全屏沉浸，更改后重启抖音",
+            checked = checked,
+            onClick = { change(!checked.value) },
+            onCheckedChange = change,
+        )
     }
 
     @Composable
