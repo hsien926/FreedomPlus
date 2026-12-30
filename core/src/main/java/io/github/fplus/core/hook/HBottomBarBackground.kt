@@ -38,6 +38,9 @@ class HBottomBarBackground : BaseHook() {
     companion object {
         private const val PRESENTER = "com.ss.android.ugc.aweme.feed.bottombar.FeedCommonBottomBarPresenter"
         private const val SEARCH_BAR_PRESENTER = "com.ss.android.ugc.aweme.feed.quick.presenter.FeedSearchBaseBarPresenter"
+
+        /** 旧 Kiwi 底栏 presenter 基类：合集等底栏（FeedBottomMixPresenter 等）的绑定入口在其 LJJIL(QModel, View) 中 */
+        private const val LEGACY_BAR_PRESENTER = "com.ss.android.ugc.aweme.feed.quick.presenter.FeedBottomBasePresenter"
         private const val BOTTOM_BAR_INFO = "BottomBarInfo"
         private const val BOTTOM_BAR_CONTAINER = "BottomBarContainer"
         private const val MAX_DEPTH = 16
@@ -64,6 +67,7 @@ class HBottomBarBackground : BaseHook() {
     init {
         hookPresenter()
         hookSearchBarPresenter()
+        hookLegacyBarPresenter()
         hookBackgroundSetter()
     }
 
@@ -105,6 +109,28 @@ class HBottomBarBackground : BaseHook() {
     private fun hookSearchBarPresenter() {
         runCatching {
             lparam.hookClass(SEARCH_BAR_PRESENTER)
+                .methodAllByParamTypes(QModel::class.java, View::class.java) {
+                    onAfter {
+                        hookBlockRunning(this) {
+                            val barView = args.firstOrNull { it is View } as? View
+                                ?: return@hookBlockRunning
+                            runOnMain { handleBarView(barView) }
+                        }.onFailure { XplerLog.e(it) }
+                    }
+                }
+        }.onFailure {
+            XplerLog.e(it)
+        }
+    }
+
+    /**
+     * 40.3.0 的「合集」底栏由旧 Kiwi presenter（FeedBottomMixPresenter 继承 FeedBottomBasePresenter）呈现，
+     * 基类绑定入口 LJJIL(QModel, View) 会主动给底栏根 View 刷 setBackgroundColor(#57292929)。
+     * 按参数类型匹配绑定方法（不硬编码混淆名），绑定完成后立即清背景并压透明度。
+     */
+    private fun hookLegacyBarPresenter() {
+        runCatching {
+            lparam.hookClass(LEGACY_BAR_PRESENTER)
                 .methodAllByParamTypes(QModel::class.java, View::class.java) {
                     onAfter {
                         hookBlockRunning(this) {
