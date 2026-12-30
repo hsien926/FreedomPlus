@@ -525,25 +525,13 @@ object DexkitBuilder {
             }
             restartUtilsClazz = restartUtils.instance("restartUtils")
 
-            // 40.6.0 适配：原条件匹配的是接口声明上的 @EnclosingClass 注解（旧版内部接口带此注解）。
-            // 40.6.0 把 LongPressLayout 的内部监听接口提为顶层类 X/0w4F（仅 8 行、无任何注解），
-            // 注解条件永不成立。改用「实现 X/0w4F + Aweme 字段 + Context 字段」定位 ——
-            // 全库唯一命中 X/0UWT（旧版对应 X/0YRV，字段结构一致）。
-            val longPressEvent = bridge.findClass {
-                matcher {
-                    interfaces {
-                        add { className = "X.0w4F" }
-                    }
-
-                    addField {
-                        type = "com.ss.android.ugc.aweme.feed.model.Aweme"
-                    }
-                    addField {
-                        type = "android.content.Context"
-                    }
-                }
-            }
-            longPressEventClazz = longPressEvent.instance("longPressEvent")
+            // 跨版本适配：不再只依赖 40.6.0 混淆接口名 X.0w4F。
+            // 按顺序尝试：
+            // 1) 从 LongPressLayout 自身的字段 / 方法参数中提取带 (float, float)->void 的监听接口，
+            //    再反查实现该接口且持有 Aweme/Context 字段的类（通配 38.6.0、40.6.0 及后续版本）；
+            // 2) 回退到旧版 @EnclosingClass(LongPressLayout) 内部接口特征；
+            // 3) 回退到 40.6.0 已知接口名 X.0w4F。
+            longPressEventClazz = findLongPressEventClass(bridge).instance("longPressEvent")
 
             // 40.6.0 无法恢复：已穷举证明全库不存在 (View, MotionEvent, MotionEvent, MotionEvent)，
             // 也不存在 (View, MotionEvent, MotionEvent)。三连 MotionEvent 只出现在 classes28 的 6 个类
@@ -691,6 +679,134 @@ object DexkitBuilder {
             val feedAvatarPresenter = findMaps["feedAvatarPresenter"]
             feedAvatarPresenterClazz = feedAvatarPresenter.instance("feedAvatarPresenter")
         }
+    }
+
+    private fun findLongPressEventClass(bridge: DexKitBridge): ClassData? {
+        val longPressLayoutName = "com.ss.android.ugc.aweme.feed.ui.LongPressLayout"
+
+        // 1) 从 LongPressLayout 字段与单参方法签名动态提取监听接口
+        val candidateInterfaces = linkedSetOf<String>()
+        runCatching {
+            val layoutClass = bridge.findClass {
+                matcher { className = longPressLayoutName }
+            }.singleOrNull()
+            if (layoutClass != null) {
+                layoutClass.fields.forEach { field ->
+                    val typeName = field.typeName
+                    if (isCandidateHostType(typeName)) candidateInterfaces.add(typeName)
+                }
+                layoutClass.methods.forEach { method ->
+                    if (method.paramTypeNames.size == 1) {
+                        val paramType = method.paramTypeNames[0]
+                        if (isCandidateHostType(paramType)) candidateInterfaces.add(paramType)
+                    }
+                }
+            }
+        }.onFailure { KLogCat.tagW(TAG, "longPressEvent: 扫描 LongPressLayout 失败: ${it.message}") }
+
+        for (ifaceName in candidateInterfaces) {
+            val ifaceData = runCatching {
+                bridge.findClass { matcher { className = ifaceName } }.singleOrNull()
+            }.getOrNull() ?: continue
+            if (!Modifier.isInterface(ifaceData.modifiers)) continue
+            val hasFloatPairVoid = ifaceData.methods.any { method ->
+                method.returnTypeName == "void" &&
+                    method.paramTypeNames == listOf("float", "float")
+            }
+            if (!hasFloatPairVoid) continue
+
+            val strict = bridge.findClass {
+                matcher {
+                    interfaces { add { className = ifaceName } }
+                    addField { type = "com.ss.android.ugc.aweme.feed.model.Aweme" }
+                    addField { type = "android.content.Context" }
+                }
+            }
+            strict.singleOrNull()?.let {
+                KLogCat.tagI(TAG, "longPressEvent 命中(动态接口=$ifaceName, Aweme+Context): ${it.name}")
+                return it
+            }
+
+            val awemeOnly = bridge.findClass {
+                matcher {
+                    interfaces { add { className = ifaceName } }
+                    addField { type = "com.ss.android.ugc.aweme.feed.model.Aweme" }
+                }
+            }
+            awemeOnly.singleOrNull()?.let {
+                KLogCat.tagI(TAG, "longPressEvent 命中(动态接口=$ifaceName, Aweme): ${it.name}")
+                return it
+            }
+
+            val named = bridge.findClass {
+                matcher {
+                    interfaces { add { className = ifaceName } }
+                    addMethod {
+                        name = "onLongPressAwemeSure"
+                        returnType = "void"
+                        paramTypes = listOf("float", "float")
+                    }
+                }
+            }
+            named.singleOrNull()?.let {
+                KLogCat.tagI(TAG, "longPressEvent 命中(动态接口=$ifaceName, onLongPressAwemeSure): ${it.name}")
+                return it
+            }
+        }
+
+        // 2) 回退：旧版 @EnclosingClass(LongPressLayout) 内部接口特征
+        val enclosing = bridge.findClass {
+            matcher {
+                interfaces {
+                    add {
+                        addAnnotation {
+                            addElement {
+                                name = "value"
+                                value {
+                                    classValue {
+                                        this.className = longPressLayoutName
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                addField { type = "com.ss.android.ugc.aweme.feed.model.Aweme" }
+                addField { type = "android.content.Context" }
+            }
+        }
+        enclosing.singleOrNull()?.let {
+            KLogCat.tagI(TAG, "longPressEvent 命中(EnclosingClass 回退): ${it.name}")
+            return it
+        }
+
+        // 3) 回退：40.6.0 已知混淆接口 X.0w4F
+        val known406 = bridge.findClass {
+            matcher {
+                interfaces { add { className = "X.0w4F" } }
+                addField { type = "com.ss.android.ugc.aweme.feed.model.Aweme" }
+                addField { type = "android.content.Context" }
+            }
+        }
+        known406.singleOrNull()?.let {
+            KLogCat.tagI(TAG, "longPressEvent 命中(X.0w4F 回退): ${it.name}")
+            return it
+        }
+
+        KLogCat.tagW(TAG, "longPressEvent 未命中 (候选接口数=${candidateInterfaces.size})")
+        return null
+    }
+
+    private fun isCandidateHostType(typeName: String): Boolean {
+        if (typeName.isBlank() || typeName.endsWith("[]")) return false
+        return !typeName.startsWith("android.") &&
+            !typeName.startsWith("androidx.") &&
+            !typeName.startsWith("java.") &&
+            !typeName.startsWith("javax.") &&
+            !typeName.startsWith("kotlin.") &&
+            typeName != "boolean" && typeName != "byte" && typeName != "short" &&
+            typeName != "int" && typeName != "long" && typeName != "float" &&
+            typeName != "double" && typeName != "char" && typeName != "void"
     }
 
     /**

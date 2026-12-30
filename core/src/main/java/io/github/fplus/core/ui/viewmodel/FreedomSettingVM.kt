@@ -14,6 +14,8 @@ import com.freegang.ktutils.app.KAppUtils
 import com.freegang.ktutils.net.KUrlUtils
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.config.EmojiAnimateFormat
+import io.github.fplus.core.helper.LongPressAction
+import io.github.fplus.core.helper.LongPressPolicy
 import io.github.fplus.core.helper.MusicPlatePolicy
 import io.github.webdav.WebDav
 import kotlinx.coroutines.Dispatchers
@@ -163,6 +165,15 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
     private var _isLongPressSetting = MutableLiveData(true)
     val isLongPressSetting: LiveData<Boolean> = _isLongPressSetting
 
+    private var _isCustomLongPress = MutableLiveData(LongPressPolicy.DEFAULT_ENABLED)
+    val isCustomLongPress: LiveData<Boolean> = _isCustomLongPress
+
+    private var _longPressTopAction = MutableLiveData(LongPressPolicy.DEFAULT_TOP_ACTION.code)
+    val longPressTopAction: LiveData<Int> = _longPressTopAction
+
+    private var _longPressBottomAction = MutableLiveData(LongPressPolicy.DEFAULT_BOTTOM_ACTION.code)
+    val longPressBottomAction: LiveData<Int> = _longPressBottomAction
+
     private var _isCommentColorMode = MutableLiveData(false)
     val isCommentColorMode: LiveData<Boolean> = _isCommentColorMode
 
@@ -236,6 +247,9 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
             changeIsNeatMode(config.isNeatMode)
             setLongPressMode(config.longPressMode)
             changeIsLongPressSetting(config.isLongPressSetting)
+            changeIsCustomLongPress(config.isCustomLongPress)
+            setLongPressTopAction(config.longPressTopAction)
+            setLongPressBottomAction(config.longPressBottomAction)
             changeIsAutoPlay(config.isAutoPlay)
             setAddAutoPlayButton(config.addAutoPlayButton)
             setDefaultAutoPlay(config.defaultAutoPlay)
@@ -529,16 +543,52 @@ class FreedomSettingVM(application: Application) : AndroidViewModel(application)
         config.systemControllerValue = value
     }
 
-    // 清爽模式弹窗响应模式
+    // 清爽模式弹窗响应模式（同步更新视频长按区域中插件菜单所在半屏）
     fun setLongPressMode(value: Boolean) {
         _longPressMode.value = value
         config.longPressMode = value
     }
 
-    // 长按上半部分打开模块设置
+    // 供清爽模式弹窗显式切换插件菜单面板所在半屏，不覆盖加载阶段已保存的自定义动作
+    fun applyMenuHalfFromNeatDialog(onTop: Boolean) {
+        setLongPressMode(onTop)
+        if (onTop) {
+            setLongPressTopAction(LongPressAction.PLUGIN_MENU.code)
+            if (config.longPressBottomAction == LongPressAction.PLUGIN_MENU.code) {
+                setLongPressBottomAction(LongPressAction.NATIVE_MENU.code)
+            }
+        } else {
+            setLongPressBottomAction(LongPressAction.PLUGIN_MENU.code)
+            if (config.longPressTopAction == LongPressAction.PLUGIN_MENU.code) {
+                setLongPressTopAction(LongPressAction.NATIVE_MENU.code)
+            }
+        }
+    }
+
+    // 长按上半部分打开模块设置（旧开关兼容）
     fun changeIsLongPressSetting(value: Boolean) {
         _isLongPressSetting.value = value
         config.isLongPressSetting = value
+    }
+
+    // 自定义视频长按区域分工总开关
+    fun changeIsCustomLongPress(value: Boolean) {
+        _isCustomLongPress.value = value
+        config.isCustomLongPress = value
+    }
+
+    // 视频上半屏长按动作
+    fun setLongPressTopAction(code: Int) {
+        val normalized = LongPressAction.fromCode(code, LongPressPolicy.DEFAULT_TOP_ACTION).code
+        _longPressTopAction.value = normalized
+        config.longPressTopAction = normalized
+    }
+
+    // 视频下半屏长按动作
+    fun setLongPressBottomAction(code: Int) {
+        val normalized = LongPressAction.fromCode(code, LongPressPolicy.DEFAULT_BOTTOM_ACTION).code
+        _longPressBottomAction.value = normalized
+        config.longPressBottomAction = normalized
     }
 
     // 评论区颜色模式
