@@ -26,6 +26,7 @@ import io.github.fplus.core.helper.LongPressListenerMethods
 import io.github.fplus.core.helper.LongPressPolicy
 import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.helper.TapGestureState
+import io.github.fplus.core.helper.VideoGestureScope
 import java.lang.ref.WeakReference
 import java.lang.reflect.Modifier
 import java.util.WeakHashMap
@@ -279,7 +280,9 @@ class HLongPressLayout : BaseHook() {
         return holder ?: if (allowRootFallback) view.rootView else null
     }
 
-    private fun isVideoGesture(view: View): Boolean = resolveHolderRoot(view, allowRootFallback = false) != null
+    private fun isVideoGesture(view: View): Boolean = VideoGestureScope.isVideo(
+        generateSequence(view) { it.parent as? View }.map { it.javaClass.name }
+    )
 
     private fun activeVideoGestureState(): ViewState? = states.entries.firstOrNull { (view, state) ->
         state.tap.active && state.long_press != null && isVideoGesture(view)
