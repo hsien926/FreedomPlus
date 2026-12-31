@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.Checkbox
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Divider
@@ -69,6 +71,8 @@ import com.freegang.ktutils.app.KToastUtils
 import io.github.fplus.core.config.EmojiAnimateFormat
 import io.github.fplus.core.helper.HostRestartHelper
 import io.github.fplus.core.helper.HighlightStyleBuilder
+import io.github.fplus.core.helper.LongPressAction
+import io.github.fplus.core.helper.LongPressPolicy
 import io.github.fplus.core.helper.MusicPlatePolicy
 import io.github.fplus.core.ui.ModuleTheme
 import io.github.fplus.core.ui.asDp
@@ -1441,22 +1445,27 @@ class FreedomSettingActivity : XplerActivity() {
         )
 
         if (showLongPressModeDialog) {
-            val longPressMode by model.longPressMode.observeAsState(false)
-            val isLongPressSetting by model.isLongPressSetting.observeAsState(true)
+            val topActionCode by model.longPressTopAction.observeAsState(LongPressPolicy.DEFAULT_TOP_ACTION.code)
+            val bottomActionCode by model.longPressBottomAction.observeAsState(LongPressPolicy.DEFAULT_BOTTOM_ACTION.code)
+            val topIsMenu = topActionCode == LongPressAction.PLUGIN_MENU.code
+            val bottomIsMenu = bottomActionCode == LongPressAction.PLUGIN_MENU.code
 
             FMessageDialog(
                 title = "请选择响应模式",
-                confirm = "更改",
+                confirm = "完成",
                 onlyConfirm = true,
                 onConfirm = { showLongPressModeDialog = false },
             ) {
                 Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { model.applyMenuHalfFromNeatDialog(true) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         RadioButton(
-                            selected = longPressMode,
-                            onClick = {
-                                model.setLongPressMode(true)
-                            },
+                            selected = topIsMenu,
+                            onClick = { model.applyMenuHalfFromNeatDialog(true) },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                         Text(
@@ -1464,12 +1473,15 @@ class FreedomSettingActivity : XplerActivity() {
                             style = MaterialTheme.typography.body1,
                         )
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { model.applyMenuHalfFromNeatDialog(false) },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         RadioButton(
-                            selected = !longPressMode,
-                            onClick = {
-                                model.setLongPressMode(false)
-                            },
+                            selected = bottomIsMenu && !topIsMenu,
+                            onClick = { model.applyMenuHalfFromNeatDialog(false) },
                         )
                         Spacer(modifier = Modifier.padding(horizontal = 4.dp))
                         Text(
@@ -1477,13 +1489,11 @@ class FreedomSettingActivity : XplerActivity() {
                             style = MaterialTheme.typography.body1,
                         )
                     }
-                    if (isLongPressSetting) {
-                        Text(
-                            modifier = Modifier.padding(top = 8.dp),
-                            text = "提示: 已开启「长按上半部分打开模块设置」, 长按视频上半将直接唤起模块设置, 清爽模式菜单只从下半响应。",
-                            style = MaterialTheme.typography.body2,
-                        )
-                    }
+                    Text(
+                        modifier = Modifier.padding(top = 8.dp),
+                        text = "提示: 开关清爽模式控制菜单内是否显示「清爽模式」切换项；上下半屏各自触发插件菜单、模块设置、抖音原生菜单或禁用，请在下方「视频长按区域」中自定义。",
+                        style = MaterialTheme.typography.body2,
+                    )
                 }
             }
         }
@@ -1491,14 +1501,105 @@ class FreedomSettingActivity : XplerActivity() {
 
     @Composable
     private fun LongPressSettingItem() {
+        var showLongPressConfigDialog by remember { mutableStateOf(false) }
+        val enabledState = model.isCustomLongPress.observeAsState(LongPressPolicy.DEFAULT_ENABLED)
+        val topCode by model.longPressTopAction.observeAsState(LongPressPolicy.DEFAULT_TOP_ACTION.code)
+        val bottomCode by model.longPressBottomAction.observeAsState(LongPressPolicy.DEFAULT_BOTTOM_ACTION.code)
+        val topAction = LongPressAction.fromCode(topCode, LongPressPolicy.DEFAULT_TOP_ACTION)
+        val bottomAction = LongPressAction.fromCode(bottomCode, LongPressPolicy.DEFAULT_BOTTOM_ACTION)
+
         SwitchItem(
-            text = "长按上半部分打开模块设置",
-            subtext = "长按视频上半部分直接唤起模块设置",
-            checked = model.isLongPressSetting.observeAsState(true),
+            text = "视频长按区域",
+            subtext = LongPressPolicy.summary(enabledState.value, topAction, bottomAction),
+            checked = enabledState,
+            onClick = {
+                showLongPressConfigDialog = true
+            },
             onCheckedChange = {
-                model.changeIsLongPressSetting(it)
+                model.changeIsCustomLongPress(it)
             }
         )
+
+        if (showLongPressConfigDialog) {
+            FMessageDialog(
+                title = "视频长按区域自定义",
+                confirm = "完成",
+                onlyConfirm = true,
+                onConfirm = { showLongPressConfigDialog = false },
+            ) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = "上半部分长按",
+                        style = MaterialTheme.typography.subtitle2,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    LongPressAction.values().forEach { option ->
+                        val label = if (option == LongPressAction.DISABLED) {
+                            "禁用（不触发插件也不触发抖音菜单）"
+                        } else {
+                            option.label
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { model.setLongPressTopAction(option.code) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = topAction == option,
+                                onClick = { model.setLongPressTopAction(option.code) },
+                            )
+                            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.body1,
+                            )
+                        }
+                    }
+
+                    Divider(modifier = Modifier.padding(vertical = 8.dp))
+
+                    Text(
+                        text = "下半部分长按",
+                        style = MaterialTheme.typography.subtitle2,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    LongPressAction.values().forEach { option ->
+                        val label = if (option == LongPressAction.DISABLED) {
+                            "禁用（不触发插件也不触发抖音菜单）"
+                        } else {
+                            option.label
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { model.setLongPressBottomAction(option.code) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = bottomAction == option,
+                                onClick = { model.setLongPressBottomAction(option.code) },
+                            )
+                            Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.body1,
+                            )
+                        }
+                    }
+
+                    Text(
+                        modifier = Modifier.padding(top = 8.dp),
+                        text = "提示: 左右边缘各 1/8 区域仍保留抖音原生倍速；关闭右侧总开关将全屏恢复抖音原生菜单。",
+                        style = MaterialTheme.typography.body2,
+                    )
+                }
+            }
+        }
     }
 
     @Composable

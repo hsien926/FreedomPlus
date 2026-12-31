@@ -10,6 +10,8 @@ import com.tencent.mmkv.MMKV
 import com.tencent.mmkv.MMKV.LibLoader
 import io.github.webdav.WebDav
 import io.github.fplus.core.helper.HighRefreshConfigClient
+import io.github.fplus.core.helper.LongPressAction
+import io.github.fplus.core.helper.LongPressPolicy
 import io.github.fplus.core.helper.MusicPlatePolicy
 import org.json.JSONObject
 import java.io.File
@@ -566,7 +568,7 @@ class ConfigV1 private constructor() {
             field = value
         }
 
-    /// 长按屏幕上半部分唤起模块设置
+    /// 长按屏幕上半部分唤起模块设置（旧开关保留兼容）
     var isLongPressSetting: Boolean = true
         get() {
             field = mmkv.getBoolean("isLongPressSetting", true)
@@ -575,6 +577,41 @@ class ConfigV1 private constructor() {
         set(value) {
             mmkv.putBoolean("isLongPressSetting", value)
             field = value
+        }
+
+    /// 是否启用自定义视频长按区域分工（关闭则全屏保留抖音原生菜单）
+    var isCustomLongPress: Boolean = LongPressPolicy.DEFAULT_ENABLED
+        get() {
+            field = mmkv.getBoolean("isCustomLongPress", LongPressPolicy.DEFAULT_ENABLED)
+            return field
+        }
+        set(value) {
+            mmkv.putBoolean("isCustomLongPress", value)
+            field = value
+        }
+
+    /// 视频上半屏长按动作: 0=禁用, 1=插件菜单面板, 2=打开模块设置, 3=抖音原生菜单
+    var longPressTopAction: Int = LongPressPolicy.DEFAULT_TOP_ACTION.code
+        get() {
+            field = mmkv.getInt("longPressTopAction", LongPressPolicy.DEFAULT_TOP_ACTION.code)
+            return field
+        }
+        set(value) {
+            val normalized = LongPressAction.fromCode(value, LongPressPolicy.DEFAULT_TOP_ACTION).code
+            mmkv.putInt("longPressTopAction", normalized)
+            field = normalized
+        }
+
+    /// 视频下半屏长按动作: 0=禁用, 1=插件菜单面板, 2=打开模块设置, 3=抖音原生菜单
+    var longPressBottomAction: Int = LongPressPolicy.DEFAULT_BOTTOM_ACTION.code
+        get() {
+            field = mmkv.getInt("longPressBottomAction", LongPressPolicy.DEFAULT_BOTTOM_ACTION.code)
+            return field
+        }
+        set(value) {
+            val normalized = LongPressAction.fromCode(value, LongPressPolicy.DEFAULT_BOTTOM_ACTION).code
+            mmkv.putInt("longPressBottomAction", normalized)
+            field = normalized
         }
 
     /// 移除悬浮挑战/评论贴纸

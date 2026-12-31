@@ -74,7 +74,8 @@ class DouYinMain(private val app: Application) {
                 //           / autoPlayController / longPressEvent）
                 // 33 -> 34：重启入口限定 static void Context，排除实例方法造成的多匹配。
                 // 34 -> 35：音乐唱片 GL getter 纳入共享定位和缓存。
-                version = 35,
+                // 35 -> 36：longPressEvent 改为跨版本动态接口定位 + 多级回退（修复 38.6.0 等版本失配）。
+                version = 36,
                 searchBefore = {
                     HPhoneWindow()
                     HActivity()
