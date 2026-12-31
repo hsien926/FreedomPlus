@@ -103,11 +103,14 @@ class HLongPressLayout : BaseHook() {
         var down_raw_x = -1f
         var down_raw_y = -1f
         var gesture_aweme: Aweme? = null
+        var native_blocked = false
     }
 
     private val states = WeakHashMap<View, ViewState>()
     private val hookedListenerClasses = mutableSetOf<String>()
     private val runtimeProbedViewClasses = mutableSetOf<String>()
+    private val runtimeMatchedViewClasses = mutableSetOf<String>()
+    private val callbackLoggedClasses = mutableSetOf<String>()
     private val detach_listener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = Unit
         override fun onViewDetachedFromWindow(view: View) {
@@ -146,6 +149,7 @@ class HLongPressLayout : BaseHook() {
                     state.tap.finish(event.eventTime, event.actionMasked == MotionEvent.ACTION_CANCEL)
                     if (state.policy != null) params.setResult(true)
                     state.policy = null
+                    state.native_blocked = false
                 }
             }
         }.onFailure { XplerLog.e(it) }
@@ -191,7 +195,7 @@ class HLongPressLayout : BaseHook() {
             state.tap.cancel()
             return
         }
-        // 若 DexKit 未命中长按监听类，尝试在视频手势首次触发时从 View 字段动态定位并挂接。
+        // 校验实际挂载在视频 LongPressLayout 上的监听器，避免 DexKit 命中非实际回调类时漏掉真实监听。
         ensureListenerHookedFromView(view)
         state.down_time = event.downTime
         state.down_x = event.x
@@ -199,6 +203,7 @@ class HLongPressLayout : BaseHook() {
         state.down_raw_x = event.rawX
         state.down_raw_y = event.rawY
         state.gesture_aweme = null
+        state.native_blocked = false
         val configuration = ViewConfiguration.get(view.context)
         val media_id = currentMediaId()
         val candidate = state.tap.begin(event.eventTime, event.x, event.y,
@@ -334,8 +339,9 @@ class HLongPressLayout : BaseHook() {
         val y = if (state.down_raw_y >= 0f) state.down_raw_y else state.down_y
         val action = resolveLongPressAction(x, y)
 
-        // 未命中原生长按监听类时，在模块接管/禁用该手势后兜底发送 ACTION_CANCEL，取消尚未触发的原生定时器。
-        if (LongPressPolicy.shouldBlockNative(action) && hookedListenerClasses.isEmpty()) {
+        // 即使 DexKit 已挂接某个类，只要本次手势尚未确认拦住原生回调，仍补发 ACTION_CANCEL 兜底取消尚未触发的原生定时器。
+        // PR19 中 onInit() 异常恰巧让该兜底始终生效；1.6.5 修复初始化后仅看 hookedListenerClasses.isEmpty() 会导致 38.6.0 跳过兜底。
+        if (LongPressPolicy.shouldBlockNative(action) && !state.native_blocked) {
             sendSyntheticCancel(view, state)
         }
 
@@ -594,10 +600,11 @@ class HLongPressLayout : BaseHook() {
     }
 
     private fun ensureListenerHookedFromView(view: View) {
-        if (hookedListenerClasses.isNotEmpty()) return
         val viewClassName = view.javaClass.name
+        if (viewClassName in runtimeMatchedViewClasses) return
 
         var sawNonNullListener = false
+        var matchedRuntimeListener = false
         runCatching {
             var current: Class<*>? = view.javaClass
             while (current != null && current != View::class.java && current != Any::class.java) {
@@ -617,6 +624,7 @@ class HLongPressLayout : BaseHook() {
                         listenerClass.declaredMethods.any { it.name == "onLongPressAwemeSure" }
                     }.getOrDefault(false)
                     if (hasAwemeField(listenerClass) || hasNamedMethod) {
+                        matchedRuntimeListener = true
                         hookLongPressListenerClass(listenerClass, "runtime:${field.name}")
                     }
                 }
@@ -624,6 +632,11 @@ class HLongPressLayout : BaseHook() {
             }
         }.onFailure {
             KLogCat.tagW(TAG, "运行时定位长按监听失败: ${it.message}")
+        }
+
+        if (matchedRuntimeListener) {
+            runtimeMatchedViewClasses.add(viewClassName)
+            return
         }
 
         // 同一 View 类的不同实例可能稍后才持有正确监听器；仅去重日志，不永久放弃探测。
@@ -652,21 +665,29 @@ class HLongPressLayout : BaseHook() {
                 onBefore {
                     // 回调没有 View 参数，只拦截当前仍有效的视频手势；评论行回调放行。
                     val activeState = activeVideoGestureState() ?: return@onBefore
-                    val resolvedAweme = thisObject?.findFieldGetValue<Aweme> { type(Aweme::class.java) }
-                        ?: HVideoViewHolder.aweme
-                    activeState.gesture_aweme = resolvedAweme
-                    aweme = resolvedAweme
 
                     // 优先使用 ACTION_DOWN 记录的 raw 坐标，确保与 onLongPress 上下半屏判定完全一致。
+                    // 先完成拦截判定与 setResultVoid()，避免反射读取 Aweme 异常导致漏拦。
                     val argX = (args.getOrNull(0) as? Float) ?: activeState.down_x
                     val argY = (args.getOrNull(1) as? Float) ?: activeState.down_y
                     val x = if (activeState.down_raw_x >= 0f) activeState.down_raw_x else argX
                     val y = if (activeState.down_raw_y >= 0f) activeState.down_raw_y else argY
                     val action = resolveLongPressAction(x, y)
+                    val blocked = LongPressPolicy.shouldBlockNative(action)
 
-                    if (LongPressPolicy.shouldBlockNative(action)) {
+                    if (blocked) {
+                        activeState.native_blocked = true
                         setResultVoid()
                     }
+                    if (callbackLoggedClasses.add(clazz.name)) {
+                        KLogCat.tagI(TAG, "长按回调[$source] ${clazz.name}.${method.name}: action=$action, blocked=$blocked")
+                    }
+
+                    val resolvedAweme = runCatching {
+                        thisObject?.findFieldGetValue<Aweme> { type(Aweme::class.java) }
+                    }.getOrNull() ?: HVideoViewHolder.aweme
+                    activeState.gesture_aweme = resolvedAweme
+                    aweme = resolvedAweme
                 }
             }
         }

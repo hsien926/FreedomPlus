@@ -21,10 +21,24 @@ class LongPressInitializationTests(unittest.TestCase):
         initializer = re.search(r'^    init\s*\{', source, re.MULTILINE)
         self.assertIsNotNone(initializer)
         for declaration in ('private val states =', 'private val hookedListenerClasses =',
-                            'private val runtimeProbedViewClasses ='):
+                            'private val runtimeProbedViewClasses =', 'private val runtimeMatchedViewClasses =',
+                            'private val callbackLoggedClasses ='):
             with self.subTest(declaration=declaration):
                 self.assertLess(source.index(declaration), initializer.start())
         self.assertIn('hookLongPressListenerClass(it, "dexkit")', source[initializer.start():])
+
+    def test_runtime_discovery_and_cancel_fallback_are_not_disabled_by_dexkit_hit(self):
+        source = HOOK.read_text(encoding='utf-8')
+        probe = source[source.index('private fun ensureListenerHookedFromView'):source.index('private fun hookLongPressListenerClass')]
+        self.assertNotIn('if (hookedListenerClasses.isNotEmpty()) return', probe)
+        self.assertIn('if (viewClassName in runtimeMatchedViewClasses) return', probe)
+
+        on_long_press = source[source.index('private fun onLongPress'):source.index('private fun showOptionsMenu')]
+        self.assertIn('LongPressPolicy.shouldBlockNative(action) && !state.native_blocked', on_long_press)
+        self.assertNotIn('LongPressPolicy.shouldBlockNative(action) && hookedListenerClasses.isEmpty()', on_long_press)
+
+        callback = source[source.index('methodHook(method)'):source.index('    init {')]
+        self.assertLess(callback.index('setResultVoid()'), callback.index('findFieldGetValue<Aweme>'))
 
 
 if __name__ == '__main__':
