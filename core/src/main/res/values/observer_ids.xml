@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="fplus_bottom_layout_binding" type="id" />
+    <item name="fplus_video_pre_draw_binding" type="id" />
+    <item name="fplus_keyword_layout_binding" type="id" />
+</resources>

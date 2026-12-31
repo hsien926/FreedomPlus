@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -38,12 +37,15 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.ViewObserverBinding
 import io.github.fplus.plugin.injectRes
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
 import io.github.xpler.core.proxy.MethodParam
 import io.github.xpler.loader.hostClassloader
+import java.util.Collections
+import java.util.WeakHashMap
 
 class HVideoViewHolder : BaseHook() {
     companion object {
@@ -77,11 +79,9 @@ class HVideoViewHolder : BaseHook() {
 
     private val config get() = ConfigV1.get()
 
-    private var onDrawMaps = mutableMapOf<String, ViewTreeObserver.OnPreDrawListener?>()
-
-    /** 保存注册 listener 时的 ViewTreeObserver 与 View：detach 后 view.viewTreeObserver 会变成 floating 的，摘不掉窗口监听器。 */
-    private val onDrawObservers = mutableMapOf<String, ViewTreeObserver>()
-    private val onDrawViews = mutableMapOf<String, View>()
+    /** 仅为全局 prune 索引；Boolean value 不会反向强持有 View。 */
+    private val onDrawViews: MutableSet<View> =
+        Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
     /**
      * 已经命中关键字、被隐藏过的控件。
@@ -98,12 +98,8 @@ class HVideoViewHolder : BaseHook() {
      * VISIBLE 一定触发一次 layout，OnGlobalLayout 在 measure/layout 之后、draw 之前回调，
      * 在这里扫一次并摘掉目标，这一帧就画不出来，等于「从未出现」。
      */
-    private class KeywordScanEntry(
-        val observer: ViewTreeObserver,
-        val listener: ViewTreeObserver.OnGlobalLayoutListener,
-    )
-
-    private val keywordLayoutScans = mutableMapOf<View, KeywordScanEntry>()
+    private val keywordLayoutScans: MutableSet<View> =
+        Collections.newSetFromMap(WeakHashMap<View, Boolean>())
 
     /** 防止扫描里改可见性再次触发 layout，形成回调套回调 */
     private var scanningKeywordBlocks = false
@@ -142,7 +138,7 @@ class HVideoViewHolder : BaseHook() {
             return
         }
 
-        val key = Integer.toHexString(System.identityHashCode(view))
+        if (ViewObserverBinding.refresh(view, R.id.fplus_video_pre_draw_binding)) return
 
         // 右侧栏 / 左侧简介块只解析有限次，避免每帧 DFS
         var railView: View? = null
@@ -162,7 +158,7 @@ class HVideoViewHolder : BaseHook() {
         var isNeatMode = false
         var neatModeState = false
 
-        val existing = onDrawMaps.putIfAbsent(key, ViewTreeObserver.OnPreDrawListener {
+        ViewObserverBinding.preDraw(view, R.id.fplus_video_pre_draw_binding) {
             val frameAt = SystemClock.uptimeMillis()
             if (frameAt - lastConfigReadAt >= 500L) {
                 lastConfigReadAt = frameAt
@@ -254,14 +250,8 @@ class HVideoViewHolder : BaseHook() {
             }
             // OnPreDraw 在每一帧真正绘制之前回调，alpha 不会被宿主的动画/布局重置覆盖
             true
-        })
-
-        if (existing == null) {
-            onDrawObservers[key] = view.viewTreeObserver
         }
-        onDrawViews[key] = view
-        val observer = onDrawObservers[key] ?: view.viewTreeObserver.also { onDrawObservers[key] = it }
-        observer.addOnPreDrawListener(onDrawMaps[key])
+        onDrawViews.add(view)
     }
 
     private fun removeOnDraw(view: View?) {
@@ -270,43 +260,27 @@ class HVideoViewHolder : BaseHook() {
             return
         }
 
-        val key = Integer.toHexString(System.identityHashCode(view))
-        val listener = onDrawMaps[key] ?: return
-        val observer = onDrawObservers[key] ?: view.viewTreeObserver
-        // 保存的 observer 可能随窗口销毁变成 dead，Android 15 上 remove 会抛 IllegalStateException。
-        runCatching { observer.removeOnPreDrawListener(listener) }
-        onDrawMaps.remove(key)
-        onDrawObservers.remove(key)
-        onDrawViews.remove(key)
+        ViewObserverBinding.cancel(view, R.id.fplus_video_pre_draw_binding)
+        onDrawViews.remove(view)
     }
 
-    /** 清理已 detach 的视频项上的 OnPreDraw 监听器（用注册时保存的 observer 摘除，避免 floating VTO 摘不掉）。 */
+    /** onPause 时取消其它已离屏 item 的绑定，避免 reattach 恢复非活跃页。 */
     private fun pruneDetachedOnDraw() {
         if (onDrawViews.isEmpty()) return
-        val iterator = onDrawViews.entries.iterator()
+        val iterator = onDrawViews.iterator()
         while (iterator.hasNext()) {
-            val (key, view) = iterator.next()
+            val view = iterator.next()
             if (view.isAttachedToWindow) continue
-            val listener = onDrawMaps[key]
-            val observer = onDrawObservers[key] ?: view.viewTreeObserver
-            if (listener != null) {
-                runCatching { observer.removeOnPreDrawListener(listener) }
-            }
-            onDrawMaps.remove(key)
-            onDrawObservers.remove(key)
+            ViewObserverBinding.cancel(view, R.id.fplus_video_pre_draw_binding)
             iterator.remove()
         }
     }
 
     /** 给视频项根 View 挂一次布局监听，保证药丸刚变可见、还没画出来就被处理掉 */
     private fun addKeywordLayoutScan(root: View, rail: View?, keywords: List<String>) {
-        if (keywordLayoutScans.containsKey(root)) {
-            return
-        }
-
-        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+        ViewObserverBinding.globalLayout(root, R.id.fplus_keyword_layout_binding) {
             if (scanningKeywordBlocks || !root.isAttachedToWindow) {
-                return@OnGlobalLayoutListener
+                return@globalLayout
             }
             scanningKeywordBlocks = true
             try {
@@ -316,32 +290,30 @@ class HVideoViewHolder : BaseHook() {
             }
         }
 
-        val observer = root.viewTreeObserver
-        observer.addOnGlobalLayoutListener(listener)
-        keywordLayoutScans[root] = KeywordScanEntry(observer, listener)
+        keywordLayoutScans.add(root)
     }
 
-    /** 用注册时保存的 observer 摘除指定 item 根 View 的布局监听。 */
+    /** 显式取消 item 根 View 的布局绑定，之后 reattach 不再自动恢复。 */
     private fun removeKeywordLayoutScan(view: View?) {
-        val entry = keywordLayoutScans.remove(view ?: return) ?: return
-        // 保存的 observer 可能随窗口销毁变成 dead，Android 15 上 remove 会抛 IllegalStateException。
-        runCatching { entry.observer.removeOnGlobalLayoutListener(entry.listener) }
+        if (view == null) return
+        ViewObserverBinding.cancel(view, R.id.fplus_keyword_layout_binding)
+        keywordLayoutScans.remove(view)
     }
 
     /** 清掉已离屏视频项上的布局监听，避免长时间刷视频累积引用 */
     private fun pruneKeywordLayoutScans() {
-        val iterator = keywordLayoutScans.entries.iterator()
+        val iterator = keywordLayoutScans.iterator()
         while (iterator.hasNext()) {
-            val (view, entry) = iterator.next()
+            val view = iterator.next()
             if (!view.isAttachedToWindow) {
-                runCatching { entry.observer.removeOnGlobalLayoutListener(entry.listener) }
+                ViewObserverBinding.cancel(view, R.id.fplus_keyword_layout_binding)
                 iterator.remove()
             }
         }
     }
 
     private fun testOnDraw(tag: String) {
-        val array = onDrawMaps.map { "${it.key} = ${it.value}" }.toTypedArray()
+        val array = onDrawViews.map { "${System.identityHashCode(it)} = ${it.getTag(R.id.fplus_video_pre_draw_binding)}" }.toTypedArray()
         XplerLog.d(tag, *array)
     }
 
@@ -517,9 +489,8 @@ class HVideoViewHolder : BaseHook() {
 
     /** 扫一遍视频项，把命中关键字的「小控件块」隐藏掉（可重复调用） */
     private fun scanKeywordBlocks(root: View, rail: View?, keywords: List<String>) {
-        // ViewHolder 回收后旧 View 会 detach，顺手清掉，避免越积越多
+        // 监听由 attach 生命周期清理；普通扫描不取消尚未 attach 的预加载项绑定。
         keywordTargets.removeAll { !it.isAttachedToWindow }
-        pruneKeywordLayoutScans()
 
         val maxWidth = root.width * 0.45f
         val maxHeight = root.height * 0.2f

@@ -30,6 +30,10 @@ class ConfigV1 private constructor() {
         private const val KEY_VIDEO_OPTION_BAR_KEYWORDS_MIGRATED = "videoOptionBarFilterKeywordsMigratedV2"
         private const val KEY_VIDEO_OPTION_BAR_KEYWORDS_MIGRATED_V3 = "videoOptionBarFilterKeywordsMigratedV3"
         private const val KEY_VIDEO_OPTION_BAR_KEYWORDS_MIGRATED_V4 = "videoOptionBarFilterKeywordsMigratedV4"
+        private const val KEY_LONG_PRESS_MIGRATED = "longPressActionsMigratedV1"
+        private const val KEY_LONG_PRESS_NEW_ENABLED = "isCustomLongPress"
+        private const val KEY_LONG_PRESS_NEW_TOP = "longPressTopAction"
+        private const val KEY_LONG_PRESS_NEW_BOTTOM = "longPressBottomAction"
 
         private val mmkv by lazy { MMKV.defaultMMKV() }
 
@@ -54,13 +58,51 @@ class ConfigV1 private constructor() {
 
         fun initialize(context: Context, libLoader: LibLoader? = null) {
             MMKV.initialize(context, getConfigDir(context).absolutePath, libLoader)
+            migrateLongPressConfigIfNeeded()
             high_refresh_context = context.applicationContext
         }
 
         fun clear(context: Context) {
             mmkv.clearAll()
+            // clear 后按首次启动语义重建长按默认键，避免旧键迁移逻辑在下一次访问时产生歧义。
+            initializeLongPressConfigIfNeeded()
             get().isHighRefreshRate = false
             getFreedomDir(context).deleteRecursively()
+        }
+
+        private fun migrateLongPressConfigIfNeeded() {
+            if (mmkv.getBoolean(KEY_LONG_PRESS_MIGRATED, false)) return
+            initializeLongPressConfigIfNeeded()
+        }
+
+        private fun initializeLongPressConfigIfNeeded() {
+            val hasAnyNewConfig = mmkv.contains(KEY_LONG_PRESS_NEW_ENABLED) ||
+                mmkv.contains(KEY_LONG_PRESS_NEW_TOP) ||
+                mmkv.contains(KEY_LONG_PRESS_NEW_BOTTOM)
+            val hasLegacyConfig = mmkv.contains("isLongPressSetting") ||
+                mmkv.contains("isNeatMode") ||
+                mmkv.contains("longPressMode")
+
+            val legacy = if (hasLegacyConfig) {
+                LongPressPolicy.LegacyConfig(
+                    isLongPressSetting = mmkv.getBoolean("isLongPressSetting", true),
+                    isNeatMode = mmkv.getBoolean("isNeatMode", false),
+                    longPressMode = mmkv.getBoolean("longPressMode", false),
+                )
+            } else {
+                null
+            }
+            val migrated = LongPressPolicy.migrateLegacyConfig(legacy, hasAnyNewConfig)
+            if (migrated != null) {
+                mmkv.putBoolean(KEY_LONG_PRESS_NEW_ENABLED, migrated.enabled)
+                mmkv.putInt(KEY_LONG_PRESS_NEW_TOP, migrated.topAction.code)
+                mmkv.putInt(KEY_LONG_PRESS_NEW_BOTTOM, migrated.bottomAction.code)
+            } else if (!hasAnyNewConfig) {
+                mmkv.putBoolean(KEY_LONG_PRESS_NEW_ENABLED, LongPressPolicy.DEFAULT_ENABLED)
+                mmkv.putInt(KEY_LONG_PRESS_NEW_TOP, LongPressPolicy.DEFAULT_TOP_ACTION.code)
+                mmkv.putInt(KEY_LONG_PRESS_NEW_BOTTOM, LongPressPolicy.DEFAULT_BOTTOM_ACTION.code)
+            }
+            mmkv.putBoolean(KEY_LONG_PRESS_MIGRATED, true)
         }
 
         fun get() = config

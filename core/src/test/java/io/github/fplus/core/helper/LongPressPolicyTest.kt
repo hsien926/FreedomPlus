@@ -130,4 +130,44 @@ class LongPressPolicyTest {
             LongPressPolicy.summary(true, LongPressAction.PLUGIN_MENU, LongPressAction.NATIVE_MENU),
         )
     }
+
+    @Test fun legacy_configuration_migration_preserves_all_eight_combinations() {
+        data class Case(
+            val setting: Boolean,
+            val neat: Boolean,
+            val mode: Boolean,
+            val expected: LongPressPolicy.MigratedConfig,
+        )
+        val cases = listOf(
+            Case(true, false, false, LongPressPolicy.MigratedConfig(true, LongPressAction.MODULE_SETTING, LongPressAction.NATIVE_MENU)),
+            Case(true, false, true, LongPressPolicy.MigratedConfig(true, LongPressAction.MODULE_SETTING, LongPressAction.NATIVE_MENU)),
+            Case(true, true, false, LongPressPolicy.MigratedConfig(true, LongPressAction.MODULE_SETTING, LongPressAction.PLUGIN_MENU)),
+            Case(true, true, true, LongPressPolicy.MigratedConfig(true, LongPressAction.MODULE_SETTING, LongPressAction.PLUGIN_MENU)),
+            Case(false, false, false, LongPressPolicy.MigratedConfig(false, LongPressAction.NATIVE_MENU, LongPressAction.NATIVE_MENU)),
+            Case(false, false, true, LongPressPolicy.MigratedConfig(false, LongPressAction.NATIVE_MENU, LongPressAction.NATIVE_MENU)),
+            Case(false, true, false, LongPressPolicy.MigratedConfig(true, LongPressAction.NATIVE_MENU, LongPressAction.PLUGIN_MENU)),
+            Case(false, true, true, LongPressPolicy.MigratedConfig(true, LongPressAction.PLUGIN_MENU, LongPressAction.NATIVE_MENU)),
+        )
+
+        cases.forEach { test ->
+            val actual = LongPressPolicy.migrateLegacyConfig(
+                LongPressPolicy.LegacyConfig(test.setting, test.neat, test.mode),
+                hasAnyNewConfig = false,
+            )
+            assertEquals(test.expected, actual)
+        }
+    }
+
+    @Test fun migration_keeps_defaults_for_new_install_without_legacy_keys() {
+        assertEquals(null, LongPressPolicy.migrateLegacyConfig(null, hasAnyNewConfig = false))
+    }
+
+    @Test fun migration_never_overwrites_partial_new_configuration() {
+        val legacy = LongPressPolicy.LegacyConfig(
+            isLongPressSetting = true,
+            isNeatMode = true,
+            longPressMode = false,
+        )
+        assertEquals(null, LongPressPolicy.migrateLegacyConfig(legacy, hasAnyNewConfig = true))
+    }
 }

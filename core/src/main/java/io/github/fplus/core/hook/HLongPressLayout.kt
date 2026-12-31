@@ -22,6 +22,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.LongPressAction
+import io.github.fplus.core.helper.LongPressListenerMethods
 import io.github.fplus.core.helper.LongPressPolicy
 import io.github.fplus.core.helper.ModuleSettingHelper
 import io.github.fplus.core.helper.TapGestureState
@@ -570,13 +571,7 @@ class HLongPressLayout : BaseHook() {
 
     private fun hasFloatPairVoidMethod(clazz: Class<*>): Boolean {
         return runCatching {
-            clazz.declaredMethods.any { m ->
-                !Modifier.isStatic(m.modifiers) &&
-                    m.returnType == Void.TYPE &&
-                    m.parameterTypes.size == 2 &&
-                    m.parameterTypes[0] == Float::class.javaPrimitiveType &&
-                    m.parameterTypes[1] == Float::class.javaPrimitiveType
-            }
+            LongPressListenerMethods.hasCallback(clazz)
         }.getOrDefault(false)
     }
 
@@ -595,7 +590,6 @@ class HLongPressLayout : BaseHook() {
     private fun ensureListenerHookedFromView(view: View) {
         if (hookedListenerClasses.isNotEmpty()) return
         val viewClassName = view.javaClass.name
-        if (viewClassName in runtimeProbedViewClasses) return
 
         var sawNonNullListener = false
         runCatching {
@@ -626,10 +620,8 @@ class HLongPressLayout : BaseHook() {
             KLogCat.tagW(TAG, "运行时定位长按监听失败: ${it.message}")
         }
 
-        if (sawNonNullListener || hookedListenerClasses.isNotEmpty()) {
-            runtimeProbedViewClasses.add(viewClassName)
-        }
-        if (hookedListenerClasses.isEmpty() && sawNonNullListener) {
+        // 同一 View 类的不同实例可能稍后才持有正确监听器；仅去重日志，不永久放弃探测。
+        if (hookedListenerClasses.isEmpty() && sawNonNullListener && runtimeProbedViewClasses.add(viewClassName)) {
             KLogCat.tagW(TAG, "未能通过 DexKit 或运行时字段定位长按监听类，将使用 ACTION_CANCEL 兜底")
         }
     }
@@ -639,14 +631,7 @@ class HLongPressLayout : BaseHook() {
             if (!hookedListenerClasses.add(clazz.name)) return
         }
         val targets = runCatching {
-            clazz.declaredMethods.filter { method ->
-                !Modifier.isAbstract(method.modifiers) &&
-                    !Modifier.isStatic(method.modifiers) &&
-                    method.returnType == Void.TYPE &&
-                    method.parameterTypes.size == 2 &&
-                    method.parameterTypes[0] == Float::class.javaPrimitiveType &&
-                    method.parameterTypes[1] == Float::class.javaPrimitiveType
-            }
+            LongPressListenerMethods.callbacks(clazz)
         }.getOrDefault(emptyList())
 
         if (targets.isEmpty()) {

@@ -4,13 +4,14 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import androidx.core.view.isVisible
 import com.freegang.extension.forEachChild
 import com.freegang.extension.parentView
+import io.github.fplus.core.R
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.ViewObserverBinding
 import io.github.xpler.core.XplerLog
 import io.github.xpler.core.entity.NoneHook
 import io.github.xpler.core.hookBlockRunning
@@ -18,21 +19,11 @@ import io.github.xpler.core.hookClass
 import io.github.xpler.core.lparam
 import io.github.xpler.core.proxy.MethodParam
 import io.github.xpler.core.thisViewGroup
-import java.util.Collections
-import java.util.WeakHashMap
 
 class HMainBottomTabView : BaseHook() {
     companion object {
         /** 底栏蒙层图片类名，用字符串比较，避免 aweme 桩类在运行时不存在导致 NoClassDefFoundError */
         private const val DUX_IMAGE_VIEW = "com.bytedance.dux.image.DuxImageView"
-
-        /** 已注册过 addOnGlobalLayoutListener 的底栏实例，弱引用避免重复注册/内存泄漏 */
-        private val layoutListenerRegistered: MutableSet<ViewGroup> =
-            Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
-
-        /** 保存注册时的 observer 与 listener，detach 时从原窗口 VTO 摘除。 */
-        private val layoutListeners =
-            mutableMapOf<ViewGroup, Pair<ViewTreeObserver, ViewTreeObserver.OnGlobalLayoutListener>>()
     }
 
     private val config get() = ConfigV1.get()
@@ -99,13 +90,9 @@ class HMainBottomTabView : BaseHook() {
         }
 
         // 关闭评论区后抖音只改 visibility、不再回调 setMaskVisibility，这里兜底重新隐藏
-        if (!layoutListenerRegistered.add(viewGroup))
-            return
-
-        val observer = viewGroup.viewTreeObserver
-        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+        ViewObserverBinding.globalLayout(viewGroup, R.id.fplus_bottom_layout_binding) {
             if (!config.isImmersive)
-                return@OnGlobalLayoutListener
+                return@globalLayout
 
             viewGroup.forEachChild { child ->
                 if (child.javaClass.name == DUX_IMAGE_VIEW && child.isVisible) {
@@ -113,19 +100,5 @@ class HMainBottomTabView : BaseHook() {
                 }
             }
         }
-        observer.addOnGlobalLayoutListener(listener)
-        layoutListeners[viewGroup] = observer to listener
-        viewGroup.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-
-            override fun onViewDetachedFromWindow(v: View) {
-                val vg = v as? ViewGroup ?: return
-                layoutListeners.remove(vg)?.let { (savedObserver, savedListener) ->
-                    runCatching { savedObserver.removeOnGlobalLayoutListener(savedListener) }
-                }
-                layoutListenerRegistered.remove(vg)
-                v.removeOnAttachStateChangeListener(this)
-            }
-        })
     }
 }

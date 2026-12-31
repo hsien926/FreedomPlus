@@ -15,9 +15,45 @@ enum class LongPressAction(val code: Int, val label: String) {
 }
 
 object LongPressPolicy {
+    data class LegacyConfig(
+        val isLongPressSetting: Boolean,
+        val isNeatMode: Boolean,
+        val longPressMode: Boolean,
+    )
+
+    data class MigratedConfig(
+        val enabled: Boolean,
+        val topAction: LongPressAction,
+        val bottomAction: LongPressAction,
+    )
+
     const val DEFAULT_ENABLED = true
     val DEFAULT_TOP_ACTION = LongPressAction.PLUGIN_MENU
     val DEFAULT_BOTTOM_ACTION = LongPressAction.NATIVE_MENU
+
+    /**
+     * 将 PR19 之前的三个长按开关折算为上下半屏动作。
+     * 返回 null 表示没有旧配置，或新配置已经存在，调用方应保留新配置。
+     */
+    fun migrateLegacyConfig(
+        legacy: LegacyConfig?,
+        hasAnyNewConfig: Boolean,
+    ): MigratedConfig? {
+        if (legacy == null || hasAnyNewConfig) return null
+
+        return when {
+            legacy.isLongPressSetting && !legacy.isNeatMode ->
+                MigratedConfig(true, LongPressAction.MODULE_SETTING, LongPressAction.NATIVE_MENU)
+            legacy.isLongPressSetting ->
+                MigratedConfig(true, LongPressAction.MODULE_SETTING, LongPressAction.PLUGIN_MENU)
+            !legacy.isNeatMode ->
+                MigratedConfig(false, LongPressAction.NATIVE_MENU, LongPressAction.NATIVE_MENU)
+            legacy.longPressMode ->
+                MigratedConfig(true, LongPressAction.PLUGIN_MENU, LongPressAction.NATIVE_MENU)
+            else ->
+                MigratedConfig(true, LongPressAction.NATIVE_MENU, LongPressAction.PLUGIN_MENU)
+        }
+    }
 
     fun isInEdgeZone(x: Float, width: Int): Boolean {
         if (width <= 0) return false
