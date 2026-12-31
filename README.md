@@ -2,7 +2,7 @@
 
 FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基于 **Xposed**，以 **Root + LSPosed** 环境为安装与适配基准。可在抖音内保存视频、图文图片和背景音乐，精简界面，调整清爽模式、沉浸式播放与手势，也可将选定媒体上传到自己的 WebDAV 服务器。
 
-[1.6.5 构建与说明](#165-修复与合并说明) · [正式版下载](#下载-v161) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
+[1.6.5 构建与说明](#165-修复与合并说明) · [正式版下载](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.5) · [安装与启用](#安装与启用) · [功能总览](#功能总览) · [环境与适配](#环境与适配) · [常见问题](#常见问题) · [问题反馈](https://github.com/hsien926/FreedomPlus/issues)
 
 [![源码版本 1.6.5](https://img.shields.io/badge/source-1.6.5-blue)](https://github.com/hsien926/FreedomPlus/actions/workflows/release.yml)
 [![查看 GitHub Actions 构建](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml/badge.svg)](https://github.com/hsien926/FreedomPlus/actions/workflows/build.yml)
@@ -24,6 +24,8 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 | 合并审查追加修复 | 迁移旧长按配置且不覆盖新配置；识别继承回调；监听器挂载后注册、分离时摘除、重新挂载恢复，显式取消后不自动恢复，避免重复注册和全局强引用。 |
 
 新安装默认 **上半屏插件菜单、下半屏原生菜单**；升级按旧配置保留动作。模块设置仍可从插件菜单或模块应用进入。未改变包内宿主适配列表，不将贡献者的单版本真机记录扩大为所有版本通过。
+
+**1.6.5 同版本修订：** 处理评论收起后残留面板状态阻断视频长按的路径，并显式排除评论子树，新增 5 项边界回归。保留已保存的区域动作：需要直接打开设置时，将「视频长按区域 → 上半部分」设为「打开模块设置」。同版本安装包以 Release 的最新 SHA256SUMS 为准。**本轮实机收起评论后重复长按出现原生菜单，直接打开模块设置尚未验收通过；当前动作配置也未确认，修复效果仍待确认。**
 
 构建步骤、自动化测试结果与尚未执行的真机项目统一记录在 [1.6.5 发布说明](docs/发布说明-v1.6.5.md)。正式下载以 [GitHub Releases](https://github.com/hsien926/FreedomPlus/releases)实际资产为准；本节不把开发候选称为正式包。
 
