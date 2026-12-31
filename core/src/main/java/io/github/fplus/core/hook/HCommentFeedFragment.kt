@@ -19,6 +19,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.CommentImageState
 import io.github.fplus.core.helper.CommentImageStateStore
+import io.github.fplus.core.helper.CommentBrowserSnapshot
 import io.github.fplus.core.helper.CommentMedia
 import io.github.fplus.core.helper.CommentMediaResolver
 import io.github.fplus.core.helper.HookInstallGuard
@@ -37,11 +38,15 @@ import java.util.ArrayDeque
 import java.util.Collections
 import java.util.IdentityHashMap
 import java.util.WeakHashMap
+import java.lang.reflect.Field
 
 class HCommentFeedFragment : BaseHook() {
     private val config get() = ConfigV1.get()
     private val states = CommentImageStateStore()
     private val browsers = WeakHashMap<ViewGroup, WeakReference<Any>>()
+    private data class LegacyBinding(val holder: WeakReference<Any>, val field: Field)
+    private val legacy_bindings = WeakHashMap<Any, LegacyBinding>()
+    private var modern_observer = false
     private val page_text_pattern = Regex("^\\s*\\d+\\s*[/／].*$")
 
     override fun setTargetClass(): Class<*> = EmptyHook::class.java
@@ -61,13 +66,37 @@ class HCommentFeedFragment : BaseHook() {
     }
 
     private fun install_image_observer() {
-        lparam.hookClass("com.ss.android.ugc.aweme.commentfeed.CommentFeedFragmentObserver")
+        val observer = runCatching {
+            Class.forName("com.ss.android.ugc.aweme.commentfeed.CommentFeedFragmentObserver", false, lparam.classLoader)
+        }.getOrNull()
+        if (observer == null || observer.declaredMethods.none { it.parameterTypes.contentEquals(arrayOf(Aweme::class.java)) }) {
+            KLogCat.tagI("HCommentFeedFragment", "适配器=共享媒体容器，现代观察入口不可用")
+            return
+        }
+        lparam.hookClass(observer)
             .methodAllByParamTypes(Aweme::class.java) {
                 onAfter {
                     val aweme = args[0]?.asOrNull<Aweme>()
-                    val comment = aweme?.commentFeedOuterComment
-                    val raw_images: List<Any> = comment?.imageList?.takeIf { it.isNotEmpty() }
-                        ?: aweme?.images ?: emptyList()
+                    val owner = find_browser_owner(thisObject)
+                    val target = owner ?: browsers.entries.filter { it.key.isShown }.singleOrNull()?.value?.get()
+                    if (target != null) {
+                        bind_media(target, aweme)
+                    } else {
+                        KLogCat.tagI("HCommentFeedFragment", "媒体来源未定位，跳过歧义事件")
+                    }
+                }
+            }
+        modern_observer = true
+        KLogCat.tagI("HCommentFeedFragment", "适配器=现代观察器，入口已安装")
+    }
+
+    private fun bind_media(owner: Any, aweme: Aweme?) {
+                    val comment = aweme?.let { CommentMediaResolver.named_value(it, "commentFeedOuterComment") }
+                    val comment_images = comment?.let { CommentMediaResolver.named_value(it, "imageList") as? List<*> }
+                        ?.filterNotNull()?.filterIsInstance<Any>()?.takeIf { it.isNotEmpty() }
+                    val raw_images: List<Any> = comment_images
+                        ?: (aweme?.let { CommentMediaResolver.named_value(it, "images") as? List<*> }
+                            ?.filterNotNull()?.filterIsInstance<Any>() ?: emptyList())
                     val images = raw_images.map { image ->
                         // ImageUrlStruct 走无水印优先级（watermark_free_download_url_list → url_list）；
                         // CommentImageStruct 仍由通用解析器优先取 origin_url 原图。
@@ -86,17 +115,8 @@ class HCommentFeedFragment : BaseHook() {
                             ?: "comment@${System.identityHashCode(comment)}"
                     } else runCatching { aweme?.aid }.getOrNull()?.takeIf { it.isNotBlank() }
                         ?: "aweme@${System.identityHashCode(aweme)}"
-                    val owner = find_browser_owner(thisObject)
-                    val target = owner ?: browsers.entries.filter { it.key.isShown }.singleOrNull()?.value?.get()
-                    if (target != null) {
-                        states.for_owner(target).bind(comment_id, images)
-                    } else {
-                        // 不把无法定位来源的事件广播给多个浏览器，避免跨实例串图。
-                        KLogCat.tagI("HCommentFeedFragment", "媒体来源未定位，跳过歧义事件")
-                    }
-                    KLogCat.tagI("HCommentFeedFragment", "图片数=${images.size}, 已定位浏览器=${owner != null}")
-                }
-            }
+                    states.for_owner(owner).bind(comment_id, images)
+                    KLogCat.tagI("HCommentFeedFragment", "图片数=${images.size}, 已定位浏览器=true")
     }
 
     private fun install_page_observer() {
@@ -117,6 +137,20 @@ class HCommentFeedFragment : BaseHook() {
                     // 构造器直接传入浏览器：用与图片观察器相同的 Fragment 实例作为键。
                     val owner_ref = args.getOrNull(1)?.takeIf(::is_browser_fragment)?.let { WeakReference(it) }
                     if (owner_ref != null) browsers[top_view] = owner_ref else browsers.remove(top_view)
+                    if (!modern_observer) {
+                        val owner = owner_ref?.get()
+                        if (owner != null) {
+                            // 旧实现把共享 holder 交给 TopUIModule；按唯一 Aweme 字段识别，保存时实时读取。
+                            val candidates = args.filterNotNull().filterNot {
+                                it is View || it is Context || it === owner || it is Number || it is CharSequence
+                            }
+                            val binding = CommentBrowserSnapshot.resolve(candidates, Aweme::class.java)
+                            if (binding != null) legacy_bindings[owner] = LegacyBinding(WeakReference(binding.holder), binding.field)
+                            else legacy_bindings.remove(owner)
+                            KLogCat.tagI("HCommentFeedFragment", "共享媒体容器识别=${binding != null}")
+                        }
+                    }
+                    if ((0 until top_view.childCount).any { top_view.getChildAt(it).tag == "fplus-comment-save" }) return@onAfter
                     val params = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                     ).apply {
@@ -124,6 +158,7 @@ class HCommentFeedFragment : BaseHook() {
                         updateMargins(right = 8.dip2px(), top = 8.dip2px())
                     }
                     top_view.addView(TextView(top_view.context).apply {
+                        tag = "fplus-comment-save"
                         text = "保存"
                         textSize = 18f
                         setTextColor(Color.WHITE)
@@ -143,12 +178,34 @@ class HCommentFeedFragment : BaseHook() {
             showToast(context, "未定位评论图片浏览器")
             return
         }
+        if (!modern_observer) {
+            val binding = legacy_bindings[owner]
+            val holder = binding?.holder?.get()
+            val aweme = if (holder != null) CommentBrowserSnapshot.current(holder, binding.field, Aweme::class.java) as? Aweme else null
+            // null 也清空旧状态，禁止在关闭、切换或加载期间借用上一次图片。
+            bind_media(owner, aweme)
+        }
         val state = states.existing_for_owner(owner)
         if (state == null || state.image_count == 0) {
             showToast(context, "未获取到图片信息")
             return
         }
-        val media = state.select_for_save(visible_page_texts(view))
+        val pages = visible_page_texts(view)
+        if (!modern_observer && state.image_count > 1) {
+            val holder = legacy_bindings[owner]?.holder?.get()
+            val preview = holder != null && CommentMediaResolver.fields_of(holder).any { field ->
+                val params = CommentMediaResolver.value_of(holder, field) ?: return@any false
+                params.javaClass.name.startsWith("X.") && CommentMediaResolver.fields_of(params).any {
+                    it.type == String::class.java && CommentMediaResolver.value_of(params, it) == "preview_image_comment"
+                }
+            }
+            if (preview || CommentImageState.parse_page(pages.distinct().singleOrNull(), state.image_count) == null) {
+                KLogCat.tagI("HCommentFeedFragment", "旧版多图页码未能唯一确认，拒绝猜测当前页")
+                showToast(context, "未确认当前图片页码，请停稳后再保存")
+                return
+            }
+        }
+        val media = state.select_for_save(pages)
         if (media == null) {
             showToast(context, "未确认当前实况图片页码，请停稳后再保存")
             return

@@ -10,10 +10,12 @@ import com.ss.android.ugc.aweme.emoji.similaremoji.EmojiDetailDialogNew
 import com.ss.android.ugc.aweme.emoji.store.view.EmojiBottomSheetDialog
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
+import io.github.fplus.core.helper.EmojiSceneResolver
 import io.github.fplus.core.hook.logic.SaveEmojiLogic
 import io.github.fplus.core.hook.logic.EmojiSourceSnapshot
 import io.github.xpler.core.hookClass
 import io.github.xpler.core.lparam
+import io.github.xpler.core.XplerLog
 import java.util.WeakHashMap
 
 class HEmojiDetailDialogNew : BaseHook() {
@@ -22,11 +24,17 @@ class HEmojiDetailDialogNew : BaseHook() {
     private data class Snapshot(val urls: List<String>, val comment: Boolean)
     private val dialog_sources = WeakHashMap<Any, Snapshot>()
 
-    private fun is_comment(options: Any): Boolean = runCatching {
-        // 抖音 41.3.0：EmojiDetailDialogNew 参数 LX/11En 的 LJJII 是评论/聊天场景枚举。
-        val scene = options.javaClass.getDeclaredField("LJJII").apply { isAccessible = true }.get(options)
-        (scene as? Enum<*>)?.name == "COMMENT"
-    }.getOrDefault(false)
+    private val diagnosed_scene_types = mutableSetOf<Class<*>>()
+
+    private fun is_comment(options: Any): Boolean {
+        val result = EmojiSceneResolver.resolve(options)
+        if (result.diagnostic != null && synchronized(diagnosed_scene_types) {
+                diagnosed_scene_types.add(options.javaClass)
+            }) {
+            XplerLog.d(result.diagnostic)
+        }
+        return result.comment == true
+    }
 
     override fun setTargetClass(): Class<*> {
         return EmojiDetailDialogNew::class.java
