@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.RelativeLayout
+import android.widget.TextView
 import androidx.core.view.isVisible
 import com.freegang.extension.appVersionCode
 import com.freegang.extension.appVersionName
@@ -27,13 +28,12 @@ import com.freegang.extension.parentView
 import com.freegang.extension.postRunning
 import com.freegang.extension.removeInParent
 import com.freegang.ktutils.log.KLogCat
-import com.ss.android.ugc.aweme.homepage.ui.titlebar.MainTitleBar
-import com.ss.android.ugc.aweme.homepage.ui.view.MainTabStripScrollView
 import com.ss.android.ugc.aweme.main.MainActivity
 import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.AutoPlayHelper
 import io.github.fplus.core.helper.DexkitBuilder
+import io.github.fplus.core.helper.TopTabCompatibility
 import io.github.fplus.core.hook.logic.ClipboardLogic
 import io.github.fplus.core.hook.logic.DownloadLogic
 import io.github.fplus.core.ui.activity.FreedomSettingActivity
@@ -49,24 +49,6 @@ import kotlinx.coroutines.delay
 
 class HMainActivity : BaseHook() {
     companion object {
-        /**
-         * 用类名比较替代 `is` 检查，避免代理类在当前抖音版本不存在时抛 NoClassDefFoundError。
-         *
-         * 40.6.0 适配：这两个类都搬了包 ——
-         *   旧：com.ss.android.ugc.aweme.homepage.ui.view.MainTabStripScrollView（已不存在）
-         *   旧：com.ss.android.ugc.aweme.homepage.ui.titlebar.MainTitleBar（已不存在）
-         * 新路径见下（均在 classes37）。原常量在 40.6.0 恒不匹配，导致 mainTitleBar 为 null、
-         * 「隐藏顶部选项」整体空转。
-         */
-        private const val MAIN_TAB_STRIP_SCROLL_VIEW =
-            "com.ss.android.ugc.aweme.homepage.tab.top.ui.tabstrip.scroll.MainTabStripScrollView"
-        private const val MAIN_TITLE_BAR =
-            "com.ss.android.ugc.aweme.homepage.tab.top.ui.titlebar.MainTitleBar"
-
-        /** 顶部单个 tab 项（40.6.0 实测类名，动态创建） */
-        private const val TOP_TAB_ITEM_VIEW =
-            "com.ss.android.ugc.aweme.homepage.tab.top.ui.tabstrip.item.HomeTopTabItemViewNew"
-
         @SuppressLint("StaticFieldLeak")
         var mainTitleBar: View? = null
 
@@ -139,6 +121,14 @@ class HMainActivity : BaseHook() {
 
     private val config get() = ConfigV1.get()
     private val clipboardLogic = ClipboardLogic(this)
+    private var top_item_hook_attempted = false
+    private var modern_top_item_available = false
+    private data class TopContainerBinding(
+        val observer: ViewTreeObserver,
+        val listener: ViewTreeObserver.OnGlobalLayoutListener,
+        val refresh: Runnable,
+    )
+    private val top_container_bindings = mutableMapOf<View, TopContainerBinding>()
 
     /**
      * 底部导航被「全屏沉浸」清成透明前的原始背景。
@@ -216,16 +206,26 @@ class HMainActivity : BaseHook() {
      * `mainTitleBar` 底下还是空的，子项是之后才建出来的 —— 所以那种一次性隐藏会被重建覆盖，
      * 表现为「开关打开了但 tab 没隐藏」。
      *
-     * 这里改挂到 tab 项自己的 `setContentDescription` 上：文案刚设好就判定并隐藏，
-     * 无论抖音重建多少次都能跟上。
+     * 现代版本挂到 tab 项声明的 onAttachedToWindow，旧版回退到已识别顶部条的局部布局监听。
      */
     private fun hookTopTabItems() {
+        if (top_item_hook_attempted) return
+        top_item_hook_attempted = true
+        val item_class = runCatching {
+            Class.forName(TopTabCompatibility.modern_item, false, lparam.classLoader)
+        }.getOrNull()
+        if (item_class == null) {
+            XplerLog.d("TopTabCompatibility: modern item absent; using local strip fallback")
+            return
+        }
         runCatching {
+            // xpler 对缺失的 declared method 可能静默跳过，先确认结构再标记主路径可用。
+            item_class.getDeclaredMethod("onAttachedToWindow")
             // 注意：**不能**挂 setContentDescription —— 那是 View 的方法，HomeTopTabItemViewNew
             // 自己并没有声明它；而 xpler 的 methodAllByParamTypes 只检索 declaredMethods，
             // 对继承方法会静默找不到（这个坑之前踩过一次）。
             // 该自己声明了 onAttachedToWindow，改挂这里。
-            lparam.hookClass(TOP_TAB_ITEM_VIEW)
+            lparam.hookClass(item_class)
                 .method("onAttachedToWindow") {
                     onAfter {
                         val view = thisObject as? View ?: return@onAfter
@@ -235,9 +235,87 @@ class HMainActivity : BaseHook() {
                         }, 150L)
                     }
                 }
+            modern_top_item_available = true
         }.onFailure {
             XplerLog.e(it)
         }
+    }
+
+    /** 仅监听已识别的顶部条；布局回调合并到 400ms，绝不重扫 decor/整窗。 */
+    private fun bindTopContainerFallback(container: View) {
+        if (!config.isHideTopTab || top_container_bindings.containsKey(container)) return
+        val observer = container.viewTreeObserver
+        var pending = false
+        var last_scan = 0L
+        val refresh = Runnable {
+            pending = false
+            last_scan = SystemClock.uptimeMillis()
+            if (isResumed && container.isAttachedToWindow) {
+                runCatching { scanTopContainer(container) }.onFailure { XplerLog.e(it) }
+            }
+        }
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
+            if (!pending && isResumed && config.isHideTopTab) {
+                pending = true
+                val delay = (400L - (SystemClock.uptimeMillis() - last_scan)).coerceAtLeast(0L)
+                container.postDelayed(refresh, delay)
+            }
+        }
+        top_container_bindings[container] = TopContainerBinding(observer, listener, refresh)
+        observer.addOnGlobalLayoutListener(listener)
+        pending = true
+        container.postDelayed(refresh, 150L)
+    }
+
+    private fun scanTopContainer(container: View) {
+        if (!config.isHideTopTab) return
+        val regex = topTabKeywordsRegex() ?: return
+        // 容器内有界遍历；旧版没有 HomeTopTabItemViewNew，标签可能只是 TextView。
+        val queue = java.util.ArrayDeque<Pair<View, Int>>()
+        if (container is ViewGroup) {
+            for (index in 0 until container.childCount) queue.add(container.getChildAt(index) to 1)
+        }
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 256) {
+            val (child, depth) = queue.removeFirst()
+            val desc = child.contentDescription?.toString().orEmpty()
+            val text = (child as? TextView)?.text?.toString().orEmpty()
+            // 带多个子项的滚动内容层可能汇总所有描述，不把整条当成一个 tab 隐藏。
+            if ((child !is ViewGroup || (child.isClickable && hasSingleTopLabel(child))) &&
+                ((desc.isNotBlank() && desc.contains(regex)) || (text.isNotBlank() && text.contains(regex)))) {
+                var target = child
+                var ancestor = child.parent as? View
+                var allow_hide = true
+                while (ancestor != null && ancestor !== container) {
+                    if (ancestor.isClickable) {
+                        // 只提升到单标签项；可点击的汇总层仍不能整块隐藏。
+                        allow_hide = TopTabCompatibility.may_hide_label(true, hasSingleTopLabel(ancestor))
+                        if (allow_hide) target = ancestor
+                        break
+                    }
+                    ancestor = ancestor.parent as? View
+                }
+                if (allow_hide) target.isVisible = false
+            }
+            if (child is ViewGroup && depth < 8) {
+                for (index in 0 until child.childCount) queue.add(child.getChildAt(index) to depth + 1)
+            }
+        }
+    }
+
+    private fun hasSingleTopLabel(root: View): Boolean {
+        val queue = java.util.ArrayDeque<View>()
+        queue.add(root)
+        var labels = 0
+        var visited = 0
+        while (queue.isNotEmpty() && visited++ < 64) {
+            val child = queue.removeFirst()
+            if (child is TextView && !child.text.isNullOrBlank() && ++labels > 1) return false
+            if (child is ViewGroup) {
+                for (index in 0 until child.childCount) queue.add(child.getChildAt(index))
+            }
+        }
+        return queue.isEmpty() && labels == 1
     }
 
     /** 按关键词判断并隐藏单个顶部 tab 项 */
@@ -438,21 +516,23 @@ class HMainActivity : BaseHook() {
             // 整体加保护：下面任何一处类解析失败都不该把抖音打崩
             runCatching {
                 it.forEachChild { child ->
+                    val top_structure = TopTabCompatibility.inspect(child.javaClass, modern_top_item_available)
                     // 注意：这里不能写 `child is MainTabStripScrollView`。
                     // aweme 里的代理类是 compileOnly（不打进 APK），运行时由抖音提供；
                     // 而 MainTabStripScrollView 在抖音 40.x 已不存在，`is` 检查会抛
                     // NoClassDefFoundError，且这里跑在 post 回调里没有捕获 —— 直接把抖音打崩。
                     // 改用类名比较，不触发类解析。
-                    if (child.javaClass.name == MAIN_TAB_STRIP_SCROLL_VIEW) {
+                    if (top_structure.strip) {
                         val lp = child.layoutParams
                         if (lp is RelativeLayout.LayoutParams) {
                             child.layoutParams = lp.apply {
                                 this.addRule(RelativeLayout.CENTER_IN_PARENT)
                             }
                         }
+                        if (top_structure.container_fallback) bindTopContainerFallback(child)
                     }
 
-                    if (child.javaClass.name == MAIN_TITLE_BAR) {
+                    if (top_structure.title) {
                         mainTitleBar = child
                     }
 
@@ -607,6 +687,11 @@ class HMainActivity : BaseHook() {
     }
 
     private fun clearView() {
+        top_container_bindings.forEach { (container, binding) ->
+            container.removeCallbacks(binding.refresh)
+            if (binding.observer.isAlive) binding.observer.removeOnGlobalLayoutListener(binding.listener)
+        }
+        top_container_bindings.clear()
         restoreBottomBarBackground()
         mainTitleBar = null
         bottomTabView = null
