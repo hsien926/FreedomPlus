@@ -4,6 +4,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import androidx.core.view.isVisible
 import com.freegang.extension.forEachChild
 import com.freegang.extension.parentView
@@ -28,6 +29,10 @@ class HMainBottomTabView : BaseHook() {
         /** 已注册过 addOnGlobalLayoutListener 的底栏实例，弱引用避免重复注册/内存泄漏 */
         private val layoutListenerRegistered: MutableSet<ViewGroup> =
             Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
+
+        /** 保存注册时的 observer 与 listener，detach 时从原窗口 VTO 摘除。 */
+        private val layoutListeners =
+            mutableMapOf<ViewGroup, Pair<ViewTreeObserver, ViewTreeObserver.OnGlobalLayoutListener>>()
     }
 
     private val config get() = ConfigV1.get()
@@ -97,9 +102,10 @@ class HMainBottomTabView : BaseHook() {
         if (!layoutListenerRegistered.add(viewGroup))
             return
 
-        viewGroup.viewTreeObserver.addOnGlobalLayoutListener {
+        val observer = viewGroup.viewTreeObserver
+        val listener = ViewTreeObserver.OnGlobalLayoutListener {
             if (!config.isImmersive)
-                return@addOnGlobalLayoutListener
+                return@OnGlobalLayoutListener
 
             viewGroup.forEachChild { child ->
                 if (child.javaClass.name == DUX_IMAGE_VIEW && child.isVisible) {
@@ -107,5 +113,19 @@ class HMainBottomTabView : BaseHook() {
                 }
             }
         }
+        observer.addOnGlobalLayoutListener(listener)
+        layoutListeners[viewGroup] = observer to listener
+        viewGroup.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+
+            override fun onViewDetachedFromWindow(v: View) {
+                val vg = v as? ViewGroup ?: return
+                layoutListeners.remove(vg)?.let { (savedObserver, savedListener) ->
+                    runCatching { savedObserver.removeOnGlobalLayoutListener(savedListener) }
+                }
+                layoutListenerRegistered.remove(vg)
+                v.removeOnAttachStateChangeListener(this)
+            }
+        })
     }
 }
