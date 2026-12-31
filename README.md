@@ -11,7 +11,7 @@ FreedomPlus 是适用于 **Android 主抖音**的开源功能增强模块，基�
 
 本项目基于 `xiaodesetingyongzhanghao/FreedomPlus` 二次修改维护，保留原项目来源与 GPL-3.0 许可，详见[来源与许可说明](NOTICE.md)。
 
-**当前源码版本：1.6.5（版本代码 165）。** 本次合并内容与验证范围见下表；[签名候选构建](https://github.com/hsien926/FreedomPlus/actions/workflows/release.yml)的产物不等同已完成真机验收的正式发布。历史 [1.6.1 正式 APK 与配套源码](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.1)及原验收记录继续保留。
+**当前正式版本：1.6.5（版本代码 165）。** [正式 APK 与配套源码](https://github.com/hsien926/FreedomPlus/releases/tag/v1.6.5)沿用本维护线签名，可覆盖更新旧正式版。完整构建、设备冒烟与功能验收边界见 [1.6.5 发布说明](docs/发布说明-v1.6.5.md)。
 
 ## 1.6.5 修复与合并说明
 
