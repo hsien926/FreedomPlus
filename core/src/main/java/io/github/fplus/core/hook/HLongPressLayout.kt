@@ -183,7 +183,10 @@ class HLongPressLayout : BaseHook() {
             KLogCat.tagI(TAG, "长按来源: video=$video_gesture, size=${view.width}x${view.height}")
         }
         // 评论行也使用 LongPressLayout；类名和局部坐标不能代表视频播放区。
-        if (!video_gesture || HCommentListPageFragment.isPanelShowing()) {
+        // 评论面板收起后，宿主的 CommentNestedLayout 可能短暂保留可见登记；
+        // 这里已经通过 ViewHolder 根容器确认是视频手势，不能再用全局面板状态阻断视频入口。
+        // 评论行本身不会命中 video_gesture，因此仍然放行其原生长按行为。
+        if (!video_gesture) {
             state.tap.cancel()
             return
         }
@@ -322,7 +325,7 @@ class HLongPressLayout : BaseHook() {
 
     private fun onLongPress(view: View, state: ViewState) {
         // DOWN 后评论可能才完成展开，延时入口必须再次检查。
-        if (!isVideoGesture(view) || HCommentListPageFragment.isPanelShowing()) return
+        if (!isVideoGesture(view)) return
 
         val x = if (state.down_raw_x >= 0f) state.down_raw_x else state.down_x
         val y = if (state.down_raw_y >= 0f) state.down_raw_y else state.down_y
@@ -646,8 +649,6 @@ class HLongPressLayout : BaseHook() {
                 onBefore {
                     // 回调没有 View 参数，只拦截当前仍有效的视频手势；评论行回调放行。
                     val activeState = activeVideoGestureState() ?: return@onBefore
-                    if (HCommentListPageFragment.isPanelShowing()) return@onBefore
-
                     val resolvedAweme = thisObject?.findFieldGetValue<Aweme> { type(Aweme::class.java) }
                         ?: HVideoViewHolder.aweme
                     activeState.gesture_aweme = resolvedAweme
