@@ -672,15 +672,13 @@ class HLongPressLayout : BaseHook() {
         }
     }
 
-    override fun onInit() {
-        // HookEntity 构造器会提前调用 onInit；延迟到本类字段初始化后再访问监听集合。
-        handler.post {
-        // 长按菜单事件拦截（DexKit 跨版本定位；未命中时会在首次视频手势尝试运行时字段发现）
-        DexkitBuilder.longPressEventClazz?.also {
-            hookLongPressListenerClass(it, "dexkit")
-        }
-
-            // 双击只由当前 View 的触摸链路处理；不再全局阻断未接管页面的点赞回调。
-        }
+    init {
+        // HookEntity 在父构造期间调用 onInit，此时 BaseHook.handler 也尚未初始化。
+        // 子类 init 位于所有实例字段之后，才能安全使用 handler 和监听类集合。
+        runCatching {
+            DexkitBuilder.longPressEventClazz?.also {
+                hookLongPressListenerClass(it, "dexkit")
+            }
+        }.onFailure { XplerLog.e(it) }
     }
 }
