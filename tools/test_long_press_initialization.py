@@ -21,7 +21,7 @@ class LongPressInitializationTests(unittest.TestCase):
         initializer = re.search(r'^    init\s*\{', source, re.MULTILINE)
         self.assertIsNotNone(initializer)
         for declaration in ('private val states =', 'private val hookedListenerClasses =',
-                            'private val runtimeProbedViewClasses =', 'private val runtimeMatchedViewClasses =',
+                            'private val runtimeProbedViewClasses =', 'private val listenerDiscovery =',
                             'private val callbackLoggedClasses ='):
             with self.subTest(declaration=declaration):
                 self.assertLess(source.index(declaration), initializer.start())
@@ -31,7 +31,8 @@ class LongPressInitializationTests(unittest.TestCase):
         source = HOOK.read_text(encoding='utf-8')
         probe = source[source.index('private fun ensureListenerHookedFromView'):source.index('private fun hookLongPressListenerClass')]
         self.assertNotIn('if (hookedListenerClasses.isNotEmpty()) return', probe)
-        self.assertIn('if (viewClassName in runtimeMatchedViewClasses) return', probe)
+        self.assertNotIn('runtimeMatchedViewClasses', source)
+        self.assertIn('listenerDiscovery.listeners(view)', probe)
 
         on_long_press = source[source.index('private fun onLongPress'):source.index('private fun showOptionsMenu')]
         self.assertIn('LongPressPolicy.shouldBlockNative(action) && !state.native_blocked', on_long_press)

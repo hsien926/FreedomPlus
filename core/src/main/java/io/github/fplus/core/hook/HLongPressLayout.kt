@@ -22,6 +22,7 @@ import io.github.fplus.core.base.BaseHook
 import io.github.fplus.core.config.ConfigV1
 import io.github.fplus.core.helper.DexkitBuilder
 import io.github.fplus.core.helper.LongPressAction
+import io.github.fplus.core.helper.LongPressListenerDiscovery
 import io.github.fplus.core.helper.LongPressListenerMethods
 import io.github.fplus.core.helper.LongPressPolicy
 import io.github.fplus.core.helper.ModuleSettingHelper
@@ -109,7 +110,7 @@ class HLongPressLayout : BaseHook() {
     private val states = WeakHashMap<View, ViewState>()
     private val hookedListenerClasses = mutableSetOf<String>()
     private val runtimeProbedViewClasses = mutableSetOf<String>()
-    private val runtimeMatchedViewClasses = mutableSetOf<String>()
+    private val listenerDiscovery = LongPressListenerDiscovery(View::class.java)
     private val callbackLoggedClasses = mutableSetOf<String>()
     private val detach_listener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = Unit
@@ -573,20 +574,6 @@ class HLongPressLayout : BaseHook() {
         return contains(regex)
     }
 
-    private fun isCandidateHostClassName(name: String): Boolean {
-        return !name.startsWith("android.") &&
-            !name.startsWith("androidx.") &&
-            !name.startsWith("java.") &&
-            !name.startsWith("javax.") &&
-            !name.startsWith("kotlin.")
-    }
-
-    private fun hasFloatPairVoidMethod(clazz: Class<*>): Boolean {
-        return runCatching {
-            LongPressListenerMethods.hasCallback(clazz)
-        }.getOrDefault(false)
-    }
-
     private fun hasAwemeField(clazz: Class<*>): Boolean {
         var current: Class<*>? = clazz
         while (current != null && current != Any::class.java) {
@@ -601,42 +588,20 @@ class HLongPressLayout : BaseHook() {
 
     private fun ensureListenerHookedFromView(view: View) {
         val viewClassName = view.javaClass.name
-        if (viewClassName in runtimeMatchedViewClasses) return
-
         var sawNonNullListener = false
-        var matchedRuntimeListener = false
         runCatching {
-            var current: Class<*>? = view.javaClass
-            while (current != null && current != View::class.java && current != Any::class.java) {
-                current.declaredFields.forEach { field ->
-                    val fieldType = field.type
-                    if (fieldType.isPrimitive || fieldType.isArray || !isCandidateHostClassName(fieldType.name)) {
-                        return@forEach
-                    }
-                    if (!fieldType.isInterface || !hasFloatPairVoidMethod(fieldType)) {
-                        return@forEach
-                    }
-                    field.isAccessible = true
-                    val listener = runCatching { field.get(view) }.getOrNull() ?: return@forEach
-                    sawNonNullListener = true
-                    val listenerClass = listener.javaClass
-                    val hasNamedMethod = runCatching {
-                        listenerClass.declaredMethods.any { it.name == "onLongPressAwemeSure" }
-                    }.getOrDefault(false)
-                    if (hasAwemeField(listenerClass) || hasNamedMethod) {
-                        matchedRuntimeListener = true
-                        hookLongPressListenerClass(listenerClass, "runtime:${field.name}")
-                    }
+            listenerDiscovery.listeners(view).forEach { (field, listener) ->
+                sawNonNullListener = true
+                val listenerClass = listener.javaClass
+                val hasNamedMethod = runCatching {
+                    listenerClass.declaredMethods.any { it.name == "onLongPressAwemeSure" }
+                }.getOrDefault(false)
+                if (hasAwemeField(listenerClass) || hasNamedMethod) {
+                    hookLongPressListenerClass(listenerClass, "runtime:${field.name}")
                 }
-                current = current.superclass
             }
         }.onFailure {
             KLogCat.tagW(TAG, "运行时定位长按监听失败: ${it.message}")
-        }
-
-        if (matchedRuntimeListener) {
-            runtimeMatchedViewClasses.add(viewClassName)
-            return
         }
 
         // 同一 View 类的不同实例可能稍后才持有正确监听器；仅去重日志，不永久放弃探测。
